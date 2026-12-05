@@ -2,7 +2,7 @@
 
 [![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-583%20passed-brightgreen.svg)](#-testing)
+[![Tests](https://img.shields.io/badge/tests-590%20passed-brightgreen.svg)](#-testing)
 [![Coverage](https://img.shields.io/badge/coverage-90%25-brightgreen.svg)](#-testing)
 
 **DataSentinel turns API specifications and data samples into executable data contracts, then audits
@@ -13,7 +13,7 @@ It has two parts:
 1. **Generator** (stable, CLI): from an OpenAPI/Swagger spec, a GraphQL endpoint or a JSON sample,
    it generates Pydantic V2 models, an async validation client, a pytest suite, a FastAPI service,
    a data dictionary and a Dockerfile.
-2. **Data-contract auditor** (in progress, Python API): it validates real batches (JSON, JSONL, CSV)
+2. **Data-contract auditor** (CLI + Python API): it validates real batches (JSON, JSONL, CSV)
    against versioned contracts, detects schema drift and distribution changes, checks business rules,
    and runs a LangGraph workflow that diagnoses incidents, verifies proposed contract changes in a
    sandbox and asks a human before publishing anything.
@@ -49,7 +49,7 @@ never to apply them.
 | Auditor: business rules, contract patches, sandbox verification | ✅ Works (Python API) |
 | Auditor: LangGraph workflow with human-in-the-loop | ✅ Works |
 | Auditor: LLM diagnoser (LangChain + Claude) + 30-case evaluation set | ✅ Implemented · live evaluation pending |
-| Auditor: CLI and durable (SQLite) checkpoints | 🚧 Planned |
+| Auditor: CLI and durable (SQLite) checkpoints, resumable across processes | ✅ Works |
 
 ---
 
@@ -125,7 +125,34 @@ uvicorn app:app --reload       # http://localhost:8000/docs
 
 ---
 
-## 🔎 Part 2 — Data-contract auditor (Python API)
+## 🔎 Part 2 — Data-contract auditor
+
+### CLI
+
+```bash
+# Create a contract from a spec, sample or endpoint (+ rules, + a golden batch / baseline)
+python -m graph.cli init orders --from specs/orders.yaml --rules rules.yaml --golden day1.json
+
+# Deterministic gate, no LLM: exit 0 if clean, 3 if issues
+python -m graph.cli report orders batch.json
+
+# Full workflow with the Claude diagnoser (needs `ant auth login` or ANTHROPIC_API_KEY)
+python -m graph.cli audit orders batch.json          # exit 2 = waiting for review
+python -m graph.cli status <run-id>                  # what was found and what is proposed
+python -m graph.cli resume <run-id> --decision approve --comment "LGTM"
+
+python -m graph.cli runs        # checkpointed runs
+python -m graph.cli contracts   # versions, rules, golden batches, baseline
+python -m graph.cli set-rules orders rules.yaml     # new contract version with these rules
+```
+
+- **Run state:** each run is checkpointed in SQLite (`contracts/.audit_runs.sqlite`, git-ignored), so a
+  run paused for review can be resumed later from another process.
+- **Output:** add `--json` for machine-readable output.
+- **Exit codes:** `0` OK (clean, acknowledged or applied), `1` error, `2` awaiting approval,
+  `3` quarantined (or `report` found issues), `4` rejected, `5` escalated.
+
+### Python API
 
 ### Concepts
 
@@ -296,7 +323,7 @@ DataSentinel/
 ## 🧪 Testing
 
 ```bash
-pytest                                   # 583 passed, 12 skipped; coverage gate 90%
+pytest                                   # 590 passed, 12 skipped; coverage gate 90%
 pytest tests/integration/test_end_to_end.py   # parse -> generate -> run generated suites
 pytest tests/auditor tests/graph tests/agent   # auditor, workflow and diagnoser (no network)
 DATASENTINEL_LIVE_LLM=1 pytest -m llm    # opt-in: one real Claude call
@@ -333,9 +360,8 @@ live LLM test.
 1. **Live evaluation of the LLM diagnoser.**
    - Run `python -m agent.evals.run --live` and record accuracy and unsafe rate as the baseline.
    - Tune the prompt or the effort only against that measurement.
-2. **Auditor CLI.**
-   - `python -m graph.cli audit | status | resume | init`.
-   - Durable SQLite checkpoints, so a review can be resumed days later.
+2. **Notifications.** Post the review payload of paused runs to Slack, e-mail or a ticket, with
+   approve and reject links that call `resume`.
 
 **Later:**
 

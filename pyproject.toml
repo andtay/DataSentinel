@@ -45,6 +45,7 @@ dependencies = [
 # Data-contract auditor orchestration (graph/). The auditor/ core needs nothing extra.
 audit = [
     "langgraph>=1.2,<2",
+    "langgraph-checkpoint-sqlite>=3,<4",
 ]
 # LLM diagnoser (agent/anthropic_diagnoser.py)
 llm = [
@@ -66,7 +67,8 @@ dev = [
 ]
 
 [project.scripts]
-datasentinel = "auto_sentinel:main"
+datasentinel = "auto_sentinel:run"
+datasentinel-audit = "graph.cli:main"
 
 [project.urls]
 Homepage = "https://github.com/yourusername/DataSentinel"

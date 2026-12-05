@@ -577,7 +577,12 @@ async def main():
     sys.exit(0 if result.success else 1)
 
 
-if __name__ == "__main__":
+def run() -> None:
+    """Synchronous entry point for the `datasentinel` console script."""
     asyncio.run(main())
+
+
+if __name__ == "__main__":
+    run()
 
 # Made with Bob

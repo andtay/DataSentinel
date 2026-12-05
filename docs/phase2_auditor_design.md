@@ -656,7 +656,12 @@ Cada paso es un PR pequeño, que se puede probar por separado y que no rompe `au
    - **Corrección del drift del paso 2:** solo se comparan mezclas de categorías en campos realmente categóricos, con valores repetidos (distintos ≤ 50% de las observaciones). Las marcas de tiempo daban falsos positivos en todos los lotes.
    - **Evaluación** (`python -m agent.evals.run`): sin `--live` hace una autocomprobación sin coste. Métricas: `accuracy`, `unsafe_rate` (clasificar como benigno un caso ruidoso o rompedor), `error_rate` y `verified_rate`. El sandbox comprueba que un parche sea **seguro**, no que sea **relevante**; la relevancia la juzga el revisor.
    - **La evaluación con `--live` todavía no se ha ejecutado:** necesita credenciales y tiene coste.
-7. `graph/cli.py`, documentación y extra `audit` en `pyproject.toml`.
+7. ✅ **Hecho:** `graph/cli.py` (`init`, `set-rules`, `report`, `audit`, `status`, `resume`, `runs` y `contracts`), con checkpoints SQLite en `<contracts>/.audit_runs.sqlite` (ignorado por git) y el comando instalable `datasentinel-audit`. Diferencias con el diseño original:
+   - **Nuevo comando `report`:** es una puerta determinista sin LLM ni estado, pensada para CI. Devuelve 0 si el lote está limpio y 3 si hay incidencias.
+   - **Códigos de salida por estado:** 0 OK, 1 error, 2 esperando revisión, 3 en cuarentena, 4 rechazado, 5 escalado.
+   - **Comprobado entre procesos:** un proceso aparte lee una ejecución pausada y la reanuda.
+   - **`status` y `resume` nunca llaman al LLM:** usan un diagnosticador que falla si alguien lo invoca.
+   - **El diagnosticador se puede inyectar** (`main(argv, diagnoser_factory=...)`), para tests o para usar otros proveedores.
 
 ---
 
