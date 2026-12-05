@@ -7,6 +7,7 @@ paths, error types and record indexes.
 """
 
 from enum import Enum
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -138,3 +139,65 @@ class DriftReport(BaseModel):
     def drifts_of(self, kind: DriftKind) -> list[FieldDrift]:
         """Drifts of one kind, in report order."""
         return [d for d in self.field_drifts if d.kind == kind]
+
+
+# ---------------------------------------------------------------------------
+# Contract patches: a CLOSED vocabulary of operations, applied deterministically
+# by auditor/patching.py. The LLM may only propose these; it never writes code.
+# ---------------------------------------------------------------------------
+
+PatchOpType = Literal[
+    "make_optional",     # path: key may be missing
+    "make_nullable",     # path: value may be null
+    "add_field",         # path + field_type: new optional field
+    "widen_type",        # path + field_type: only widening (e.g. integer -> float)
+    "add_enum_values",   # path + values: extend a declared enum
+    "relax_bounds",      # path + min/max/length values: only loosening
+    "drop_format",       # path: email/url/uuid/date/datetime -> string
+    "add_rule",          # rule: business rule definition (auditor/rules.py)
+]
+
+Classification = Literal["benign_drift", "breaking_change", "noisy_data"]
+
+
+class PatchOp(BaseModel):
+    """One contract change."""
+
+    model_config = {"extra": "forbid"}
+
+    op: PatchOpType
+    path: str | None = Field(None, description="Payload path, e.g. 'customer.phone'")
+    field_type: str | None = Field(None, description="FieldType value for add_field/widen_type")
+    values: list[Any] | None = Field(None, description="Enum values for add_enum_values")
+    min_value: float | None = None
+    max_value: float | None = None
+    min_length: int | None = Field(None, ge=0)
+    max_length: int | None = Field(None, ge=0)
+    drop_bounds: bool = Field(False, description="relax_bounds: remove all bounds")
+    rule: dict[str, Any] | None = Field(None, description="Rule definition for add_rule")
+    reason: str = Field(..., min_length=3, max_length=500, description="Shown to the reviewer")
+
+
+class ContractPatch(BaseModel):
+    """A proposed set of operations against one contract version."""
+
+    model_config = {"extra": "forbid"}
+
+    base_version: int = Field(..., ge=1)
+    record_model: str
+    ops: list[PatchOp] = Field(..., min_length=1, max_length=20)
+
+
+class VerificationResult(BaseModel):
+    """Deterministic verdict on a patch (auditor/sandbox.py)."""
+
+    passed: bool
+    checks: dict[str, bool] = Field(default_factory=dict, description="check name -> passed")
+    skipped: list[str] = Field(default_factory=list, description="Checks not applicable")
+    current_error_rate: float | None = Field(None, description="Invalid share of the batch")
+    golden_failures: dict[str, int] = Field(
+        default_factory=dict, description="golden batch label -> failing records"
+    )
+    failure_summary: str | None = Field(
+        None, description="Compact explanation, fed back to the LLM on retry"
+    )

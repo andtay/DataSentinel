@@ -218,7 +218,8 @@ class BaseParser(ABC):
         parts = name.split('_')
         return ''.join(word.capitalize() for word in parts if word)
     
-    def _normalize_field_name(self, name: str) -> str:
+    @staticmethod
+    def _normalize_field_name(name: str) -> str:
         """
         Normalize field name to snake_case.
         

@@ -14,14 +14,19 @@ from auditor.models import (
     DriftReport,
     DriftThresholds,
     ErrorGroup,
+    ContractPatch,
     FieldDrift,
+    PatchOp,
     RuleViolation,
     ValidationSummary,
+    VerificationResult,
 )
+from auditor.patching import apply_patch, check_policy
 from auditor.profiling import BatchProfile, FieldProfile, profile_records
 from auditor.redaction import redact
 from auditor.rules import Rule, evaluate_rules, load_rules_file, parse_rules
 from auditor.runtime_models import ContractModels, load_contract_models
+from auditor.sandbox import verify_patch, verify_patch_in_store
 from auditor.validation import (
     error_path,
     validate_against_contract,
@@ -42,6 +47,13 @@ __all__ = [
     "detect_drift",
     "profile_records",
     "redact",
+    "ContractPatch",
+    "PatchOp",
+    "VerificationResult",
+    "apply_patch",
+    "check_policy",
+    "verify_patch",
+    "verify_patch_in_store",
     "Rule",
     "RuleViolation",
     "evaluate_rules",

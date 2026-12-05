@@ -25,6 +25,9 @@ if TYPE_CHECKING:
 CONTRACT_FORMAT_VERSION = 1
 
 _VERSION_FILE = re.compile(r"^v(\d+)\.json$")
+# Golden batches are small on purpose: they are replayed on every verification
+MAX_GOLDEN_RECORDS = 200
+
 _SAFE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$")
 
 
@@ -194,6 +197,49 @@ class ContractStore:
             return BatchProfile.model_validate(envelope["profile"])
         except (ValueError, KeyError) as e:
             raise AuditError(f"Corrupt baseline file {path}: {e}")
+
+    # ---------------------------------------------------------------- golden
+
+    def add_golden(self, name: str, records: list, label: str) -> Path:
+        """
+        Store a small accepted batch used for backward-compatibility replay.
+
+        Golden batches hold RAW records (they must be replayable), so treat the
+        golden/ directory as sensitive: prefer synthetic or approved samples.
+        Batches larger than MAX_GOLDEN_RECORDS keep their first records only.
+
+        Args:
+            name: Contract name
+            records: Accepted records
+            label: Batch label (same character rules as contract names)
+
+        Returns:
+            Path of the stored batch
+        """
+        if not _SAFE_NAME.match(label):
+            raise AuditError(f"Invalid golden batch label '{label}'")
+        directory = self._contract_dir(name) / "golden"
+        directory.mkdir(parents=True, exist_ok=True)
+        path = directory / f"{label}.json"
+        if path.exists():
+            raise AuditError(f"Golden batch '{label}' already exists for '{name}'")
+        path.write_text(
+            json.dumps(records[:MAX_GOLDEN_RECORDS], ensure_ascii=False), encoding="utf-8"
+        )
+        return path
+
+    def list_golden(self, name: str) -> dict[str, list]:
+        """Return every golden batch of a contract: {label: records}."""
+        directory = self._contract_dir(name) / "golden"
+        if not directory.is_dir():
+            return {}
+        batches = {}
+        for path in sorted(directory.glob("*.json")):
+            try:
+                batches[path.stem] = json.loads(path.read_text(encoding="utf-8"))
+            except ValueError as e:
+                raise AuditError(f"Corrupt golden batch {path}: {e}")
+        return batches
 
     # --------------------------------------------------------------- helpers
 

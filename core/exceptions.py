@@ -147,3 +147,8 @@ class AuditError(DataSentinelError):
     - The target model for validation cannot be resolved
     """
     pass
+
+
+class PatchError(AuditError):
+    """Raised when a contract patch cannot be applied (unknown path, narrowing, ...)."""
+    pass

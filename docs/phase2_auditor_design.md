@@ -631,7 +631,14 @@ Cada paso es un PR pequeño, que se puede probar por separado y que no rompe `au
    - **Los valores nulos o ausentes no se evalúan** (la presencia es asunto del contrato), y `max_failing_ratio` permite tolerar un porcentaje de fallos.
    - **Una regla que apunta a un campo que no existe en el contrato hace fallar la auditoría de inmediato.** Así no hay reglas que no comprueban nada en silencio.
    - **`DriftReport.rule_violations`** cuenta para `is_clean()`, con los errores ordenados antes que los avisos.
-4. `patching.py` y `sandbox.py`: verificación determinista completa.
+4. ✅ **Hecho:** `patching.py`, `sandbox.py` (`verify_patch` / `verify_patch_in_store`), lotes *golden* en `ContractStore` (`add_golden` / `list_golden`) y los modelos `PatchOp`, `ContractPatch` y `VerificationResult`. Diferencias con el diseño original:
+   - **Nueva operación `make_nullable`**, que separa "puede faltar" de "puede ser null" igual que en el paso 0. Los campos que añade `add_field` empiezan permisivos (opcionales y nullable).
+   - **`relax_bounds` solo afloja cotas que ya existen.** Añadir una cota donde no la había endurecería el contrato, así que se rechaza.
+   - **Verificación en 7 comprobaciones:** `base_version`, `policy` y `patch_applies` cortan la verificación si fallan; luego `models_import`, `current_batch`, `golden_batches` y `generated_tests`.
+   - **`current_batch` en `noisy_data`:** comprueba lo contrario que en los demás casos. Exige que las reglas nuevas **detecten** el lote problemático; si no lo hacen, la cuarentena no serviría de nada.
+   - **El *replay* de lotes *golden* excluye las reglas `freshness` y `row_count`**: dependen de la fecha actual y del tamaño del lote, así que fallarían siempre con datos antiguos.
+   - **Los lotes *golden* guardan registros sin redactar**, porque tienen que poder reproducirse. Conviene tratar `golden/` como un directorio sensible, y usar muestras sintéticas o aprobadas.
+   - **Los contratos GraphQL** omiten `generated_tests`: la suite de tests generada es para REST.
 5. `graph/` con un `FakeDiagnoser`: todos los caminos, `interrupt` y reanudación.
 6. `agent/`: `AnthropicDiagnoser` con `with_structured_output(method="json_schema")` y el conjunto de evaluación.
 7. `graph/cli.py`, documentación y extra `audit` en `pyproject.toml`.
