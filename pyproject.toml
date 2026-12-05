@@ -42,6 +42,10 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# Data-contract auditor orchestration (graph/). The auditor/ core needs nothing extra.
+audit = [
+    "langgraph>=1.2,<2",
+]
 dev = [
     "pytest>=7.4.0",
     "pytest-asyncio>=0.21.0",
@@ -67,7 +71,7 @@ Repository = "https://github.com/yourusername/DataSentinel"
 Issues = "https://github.com/yourusername/DataSentinel/issues"
 
 [tool.setuptools]
-packages = ["config", "core", "parsers", "generators", "schemas", "auditor"]
+packages = ["config", "core", "parsers", "generators", "schemas", "auditor", "agent", "graph"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -112,7 +116,7 @@ extend-exclude = '''
 profile = "black"
 line_length = 88
 skip_gitignore = true
-known_first_party = ["config", "core", "parsers", "generators", "schemas", "auditor"]
+known_first_party = ["config", "core", "parsers", "generators", "schemas", "auditor", "agent", "graph"]
 
 [tool.mypy]
 python_version = "3.10"

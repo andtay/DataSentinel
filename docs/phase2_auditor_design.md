@@ -639,7 +639,16 @@ Cada paso es un PR pequeño, que se puede probar por separado y que no rompe `au
    - **El *replay* de lotes *golden* excluye las reglas `freshness` y `row_count`**: dependen de la fecha actual y del tamaño del lote, así que fallarían siempre con datos antiguos.
    - **Los lotes *golden* guardan registros sin redactar**, porque tienen que poder reproducirse. Conviene tratar `golden/` como un directorio sensible, y usar muestras sintéticas o aprobadas.
    - **Los contratos GraphQL** omiten `generated_tests`: la suite de tests generada es para REST.
-5. `graph/` con un `FakeDiagnoser`: todos los caminos, `interrupt` y reanudación.
+5. ✅ **Hecho:** `graph/` (`state`, `routing`, `nodes`, `build` con `start_audit` / `resume_audit`) y `agent/` sin LLM (`Diagnosis`, `DiagnosisRequest`, el protocolo `Diagnoser` y `render_context`). Probado con un `FakeDiagnoser` en todos los caminos. Usa LangGraph 1.2 (extra `audit`). El código de las secciones 5 y 6 es el boceto inicial; el comportamiento real difiere así:
+   - **El estado guarda diccionarios JSON**, no objetos Pydantic, y cada nodo los vuelve a validar. El checkpoint se puede leer a mano y no depende de cómo serialice LangGraph los tipos propios.
+   - **El LLM devuelve `Diagnosis.ops`**, no un `ContractPatch`: es el grafo quien fija `base_version` y `record_model`, para que el modelo no pueda dirigir un parche a otro contrato.
+   - **Nodo `accept_batch` en el camino limpio:** un lote limpio pasa a ser la nueva línea base sin llamar al LLM.
+   - **`noisy_data` con una regla `add_rule`** pasa por verificación y revisión humana. Sin propuesta, va a `quarantine_report`. Un lote `noisy_data` nunca se guarda como lote *golden*.
+   - **`escalate` termina con `status=escalated`**, sin `interrupt`.
+   - **`apply_contract` vuelve a comprobar `base_version`:** si otra persona publicó una versión mientras el lote esperaba revisión, escala en lugar de escribir encima.
+   - **El reintento recibe como contexto** el `failure_summary` de la verificación o el error del intento anterior.
+   - **Un `breaking_change` sube como mínimo a severidad `high`.**
+   - **Solo dos nodos escriben en el almacén:** `accept_batch` y `apply_contract`.
 6. `agent/`: `AnthropicDiagnoser` con `with_structured_output(method="json_schema")` y el conjunto de evaluación.
 7. `graph/cli.py`, documentación y extra `audit` en `pyproject.toml`.
 

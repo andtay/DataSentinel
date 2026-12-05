@@ -93,6 +93,7 @@ def audit_batch(
     fmt: str | None = None,
     thresholds: DriftThresholds | None = None,
     strict: bool = False,
+    now: datetime | None = None,
 ) -> tuple[DriftReport, BatchProfile]:
     """
     Audit a batch file against a stored contract and its stored baseline.
@@ -107,6 +108,7 @@ def audit_batch(
         fmt: Force the batch format
         thresholds: Drift thresholds
         strict: Pydantic strict mode for validation
+        now: Reference time for freshness rules
 
     Returns:
         Tuple of (DriftReport tagged with contract name/version, BatchProfile)
@@ -121,6 +123,7 @@ def audit_batch(
         thresholds=thresholds,
         strict=strict,
         rules=store.load_rules(contract_name, used_version),
+        now=now,
     )
     tagged_validation = report.validation.model_copy(
         update={"contract_name": contract_name, "contract_version": used_version}

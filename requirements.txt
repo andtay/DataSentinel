@@ -163,6 +163,11 @@ responses>=0.24.1  # Mock HTTP responses
 freezegun>=1.4.0  # Time mocking
 
 # ============================================================================
+# Data-Contract Auditor (Phase 2) - orchestration
+# ============================================================================
+langgraph>=1.2,<2  # graph/ (StateGraph, interrupt, checkpointer)
+
+# ============================================================================
 # Version Information
 # ============================================================================
 # This requirements file is for DataSentinel v1.0.0
