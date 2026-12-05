@@ -239,7 +239,9 @@ async def test_graphql_basic_parsing(mock_introspection):
         # Verify basic info
         assert api_schema.title == "Query API"
         assert api_schema.version == "1.0.0"
-        assert api_schema.base_url == "https://api.example.com/graphql"
+        # The HTTP path is kept separately so validators POST to it
+        assert api_schema.base_url == "https://api.example.com"
+        assert api_schema.graphql_path == "/graphql"
 
 
 @pytest.mark.asyncio
@@ -385,7 +387,7 @@ async def test_graphql_field_types(mock_introspection):
 
 @pytest.mark.asyncio
 async def test_graphql_required_fields(mock_introspection):
-    """Test required field detection."""
+    """NON_NULL maps to nullable=False; output fields are never required."""
     parser = GraphQLParser("https://api.example.com/graphql")
     
     with patch.object(parser, '_execute_introspection', new_callable=AsyncMock) as mock_exec:
@@ -395,14 +397,16 @@ async def test_graphql_required_fields(mock_introspection):
         
         user_model = api_schema.models["User"]
         
-        # Check required fields (NON_NULL types)
-        required_fields = {f.name for f in user_model.fields if f.required}
-        optional_fields = {f.name for f in user_model.fields if not f.required}
-        
-        assert "id" in required_fields
-        assert "email" in required_fields
-        assert "name" in optional_fields
-        assert "age" in optional_fields
+        # Output fields are present only if selected, so none is required...
+        assert not any(f.required for f in user_model.fields)
+
+        # ...while NON_NULL is preserved as non-nullable contract metadata
+        non_nullable = {f.name for f in user_model.fields if not f.nullable}
+        nullable = {f.name for f in user_model.fields if f.nullable}
+        assert "id" in non_nullable
+        assert "email" in non_nullable
+        assert "name" in nullable
+        assert "age" in nullable
 
 
 @pytest.mark.asyncio

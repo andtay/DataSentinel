@@ -4,6 +4,7 @@ Test suite generator for DataSentinel.
 Generates test_api.py with pytest tests using polyfactory for mock data.
 """
 
+import ast
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -13,6 +14,26 @@ from loguru import logger
 
 from schemas.api_schema import APISchema, Endpoint, Parameter
 from schemas.field_schema import FieldType
+
+
+# pytest configuration written next to the generated tests. asyncio_mode
+# "strict" keeps the explicit @pytest.mark.asyncio markers meaningful; the
+# "slow" marker is registered so pytest does not warn about it.
+PYTEST_INI = """[pytest]
+asyncio_mode = strict
+asyncio_default_fixture_loop_scope = function
+markers =
+    slow: performance tests that issue many requests
+"""
+
+# Extra dependencies needed only to run the generated test suite. The runtime
+# requirements.txt (copied from templates/runtime/) stays lean for Docker.
+REQUIREMENTS_TEST = """-r requirements.txt
+pytest>=8.0
+pytest-asyncio>=0.24
+pytest-httpx>=0.35
+polyfactory>=2.18
+"""
 
 
 class TestsGenerator:
@@ -62,7 +83,9 @@ class TestsGenerator:
         # Register custom filters and globals
         self.env.globals["_get_response_model_name"] = self._get_response_model_name
         self.env.globals["_get_response_model"] = self._get_response_model
+        self.env.globals["_get_response_annotation"] = self._get_response_annotation
         self.env.globals["_get_mock_param_value"] = self._get_mock_param_value
+        self.env.globals["_get_mock_url_path"] = self._get_mock_url_path
         
         logger.info(f"Initialized TestsGenerator for {api_schema.title}")
     
@@ -86,6 +109,19 @@ class TestsGenerator:
             return endpoint.response_model.name
         return "Any"
 
+    def _get_response_annotation(self, endpoint: Endpoint) -> str:
+        """
+        Get the full response type annotation, wrapping list bodies.
+
+        Args:
+            endpoint: Endpoint schema
+
+        Returns:
+            "Model", "List[Model]", "List[Any]" or "Any"
+        """
+        name = self._get_response_model_name(endpoint)
+        return f"List[{name}]" if endpoint.response_is_list else name
+
     def _get_response_model(self, endpoint: Endpoint) -> Optional[str]:
         """
         Get the response model for an endpoint (for validation).
@@ -106,6 +142,25 @@ class TestsGenerator:
             return endpoint.response_model.name
         return None
     
+    def _get_mock_url_path(self, endpoint: Endpoint) -> str:
+        """
+        Build the request path the validator will hit with mock parameters.
+
+        Path placeholders are replaced exactly as the generated validator does
+        (``str(value)``), so pytest-httpx mocks match the real request URL.
+
+        Args:
+            endpoint: Endpoint schema
+
+        Returns:
+            Concrete path such as "/users/123"
+        """
+        path = endpoint.path
+        for param in endpoint.get_path_parameters():
+            value = ast.literal_eval(self._get_mock_param_value(param))
+            path = path.replace("{" + param.name + "}", str(value))
+        return path
+
     def _get_mock_param_value(self, param: Parameter) -> str:
         """
         Get a mock value for a parameter based on its type.
@@ -183,6 +238,12 @@ class TestsGenerator:
             # Write to file
             output_file = self.output_dir / "test_api.py"
             output_file.write_text(content, encoding="utf-8")
+
+            # Support files so `pytest` works out of the box in output_dir
+            (self.output_dir / "pytest.ini").write_text(PYTEST_INI, encoding="utf-8")
+            (self.output_dir / "requirements-test.txt").write_text(
+                REQUIREMENTS_TEST, encoding="utf-8"
+            )
             
             logger.success(f"Generated test_api.py at {output_file}")
             return output_file
@@ -202,8 +263,6 @@ class TestsGenerator:
             True if valid, False otherwise
         """
         try:
-            import ast
-            
             content = output_file.read_text(encoding="utf-8")
             ast.parse(content)
             

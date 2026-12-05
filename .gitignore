@@ -217,6 +217,10 @@ __marimo__/
 # Streamlit
 .streamlit/secrets.toml
 
+# Auditor run checkpoints (graph/cli.py): local state, not source
+.audit_runs.sqlite
+*.sqlite-journal
+
 # Framework Output Directory
 #generated/
 .DS_Store

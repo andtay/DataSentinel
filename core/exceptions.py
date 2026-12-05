@@ -135,3 +135,20 @@ class TemplateError(DataSentinelError):
     pass
 
 # Made with Bob
+
+
+class AuditError(DataSentinelError):
+    """
+    Raised by the data-contract auditor (auditor/ package).
+
+    This can occur when:
+    - A contract or contract version does not exist
+    - A batch file cannot be loaded or has an unexpected shape
+    - The target model for validation cannot be resolved
+    """
+    pass
+
+
+class PatchError(AuditError):
+    """Raised when a contract patch cannot be applied (unknown path, narrowing, ...)."""
+    pass

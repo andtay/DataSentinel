@@ -25,6 +25,7 @@ Examples:
 
 import argparse
 import asyncio
+import json
 import sys
 from pathlib import Path
 from typing import Dict, List, Optional, Any
@@ -212,8 +213,9 @@ class AutoSentinel:
         if api_source.endswith((".yaml", ".yml")):
             return "openapi"
         elif api_source.endswith(".json"):
-            # Could be OpenAPI or raw JSON - check content later
-            return "openapi"  # Try OpenAPI first
+            # A .json file may be an OpenAPI/Swagger spec or a raw data sample:
+            # inspect the content instead of assuming OpenAPI.
+            return self._detect_json_file_format(Path(self.args.api))
 
         # Check URL patterns
         if "graphql" in api_source:
@@ -222,6 +224,35 @@ class AutoSentinel:
             return "openapi"
 
         # Default to JSON inference
+        return "json"
+
+    @staticmethod
+    def _detect_json_file_format(path: Path) -> str:
+        """
+        Classify a local .json file as an OpenAPI spec or a JSON data sample.
+
+        A document is treated as OpenAPI only when its top-level object
+        declares an "openapi" (3.x) or "swagger" (2.0) key. Remote URLs
+        ending in .json are left to the OpenAPI parser, as before.
+
+        Args:
+            path: Path to the .json file
+
+        Returns:
+            'openapi' or 'json'
+        """
+        if not path.is_file():
+            # Remote URL or missing file: keep the previous behaviour and let
+            # the parser report a precise error.
+            return "openapi"
+
+        try:
+            document = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as e:
+            raise ConfigurationError(f"Cannot read JSON file {path}: {e}")
+
+        if isinstance(document, dict) and ({"openapi", "swagger"} & document.keys()):
+            return "openapi"
         return "json"
 
     def _get_parser(self, format_type: str) -> BaseParser:
@@ -546,7 +577,12 @@ async def main():
     sys.exit(0 if result.success else 1)
 
 
-if __name__ == "__main__":
+def run() -> None:
+    """Synchronous entry point for the `datasentinel` console script."""
     asyncio.run(main())
+
+
+if __name__ == "__main__":
+    run()
 
 # Made with Bob

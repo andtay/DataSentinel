@@ -8,7 +8,7 @@ API Version: {{ api_schema.version }}
 from typing import Any, Dict, List, Optional, Union
 import httpx
 from loguru import logger
-from pydantic import ValidationError
+from pydantic import TypeAdapter, ValidationError
 
 from models import {{ model_names|join(', ') }}
 from exceptions import (
@@ -160,7 +160,7 @@ class APIValidator:
         {% if endpoint.method in ['POST', 'PUT', 'PATCH'] %}
         body: Optional[Dict[str, Any]] = None,
         {% endif %}
-    ) -> {{ _get_response_model_name(endpoint) }}:
+    ) -> {{ _get_response_annotation(endpoint) }}:
         """
         Validate {{ endpoint.method }} {{ endpoint.path }}.
         
@@ -177,7 +177,7 @@ class APIValidator:
         {% endif %}
         
         Returns:
-            Validated {{ _get_response_model_name(endpoint) }} instance
+            Validated {{ _get_response_annotation(endpoint) }} instance
         
         Raises:
             ValidationException: If response validation fails
@@ -235,8 +235,18 @@ class APIValidator:
         
         # Detect schema drift
         {% if _get_response_model(endpoint) %}
-        expected_fields = set({{ _get_response_model(endpoint) }}.model_fields.keys())
-        actual_fields = set(data.keys()) if isinstance(data, dict) else set()
+        # Compare against the API's real keys (aliases), not attribute names
+        expected_fields = {
+            info.alias or name
+            for name, info in {{ _get_response_model(endpoint) }}.model_fields.items()
+        }
+        {% if endpoint.response_is_list %}
+        # List body: compare the first item's keys with the item model
+        sample = data[0] if isinstance(data, list) and data else None
+        {% else %}
+        sample = data
+        {% endif %}
+        actual_fields = set(sample.keys()) if isinstance(sample, dict) else set()
         drift = self._detect_schema_drift(expected_fields, actual_fields)
         
         if drift:
@@ -247,7 +257,9 @@ class APIValidator:
         
         # Validate response
         try:
-            {% if _get_response_model(endpoint) %}
+            {% if _get_response_model(endpoint) and endpoint.response_is_list %}
+            validated = TypeAdapter({{ _get_response_annotation(endpoint) }}).validate_python(data)
+            {% elif _get_response_model(endpoint) %}
             validated = {{ _get_response_model_name(endpoint) }}.model_validate(data)
             {% else %}
             validated = data  # No model defined, return raw data

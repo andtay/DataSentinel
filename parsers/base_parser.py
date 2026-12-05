@@ -218,7 +218,8 @@ class BaseParser(ABC):
         parts = name.split('_')
         return ''.join(word.capitalize() for word in parts if word)
     
-    def _normalize_field_name(self, name: str) -> str:
+    @staticmethod
+    def _normalize_field_name(name: str) -> str:
         """
         Normalize field name to snake_case.
         
@@ -228,8 +229,32 @@ class BaseParser(ABC):
         Returns:
             Normalized field name in snake_case
         """
+        import keyword
+
         from core.utils import normalize_field_name
-        return normalize_field_name(name)
+
+        normalized = normalize_field_name(name) or "field"
+        # Keep generated attribute names valid Python identifiers. The original
+        # key is preserved as the field alias (see _field_alias).
+        if normalized[0].isdigit():
+            normalized = f"field_{normalized}"
+        if keyword.iskeyword(normalized):
+            normalized = f"{normalized}_"
+        return normalized
+
+    @staticmethod
+    def _field_alias(original_name: str, field_name: str) -> str | None:
+        """
+        Return the alias to emit for a field, or None when not needed.
+
+        Args:
+            original_name: Key as it appears in the source payload/spec
+            field_name: Normalized snake_case attribute name
+
+        Returns:
+            original_name when it differs from field_name, otherwise None
+        """
+        return original_name if original_name != field_name else None
     
     def _generate_model_name(self, endpoint_path: str, suffix: str = "Response") -> str:
         """

@@ -391,3 +391,24 @@ def test_openapi_type_mapping():
     assert parser._map_openapi_type("string", "date-time") == FieldType.DATETIME
 
 # Made with Bob
+
+
+def test_openapi_nullable_and_type_lists():
+    """OpenAPI 3.0 `nullable: true` and 3.1 `type: [X, "null"]` set nullable."""
+    from parsers.openapi_parser import OpenAPIParser
+    from schemas import FieldType
+
+    parser = OpenAPIParser("spec.yaml")
+    model = parser._schema_to_model("Thing", {
+        "type": "object",
+        "required": ["a", "b"],
+        "properties": {
+            "a": {"type": "string", "nullable": True},
+            "b": {"type": ["integer", "null"]},
+            "c": {"type": "string"},
+        },
+    })
+    fields = {f.name: f for f in model.fields}
+    assert fields["a"].nullable and fields["a"].required
+    assert fields["b"].nullable and fields["b"].type == FieldType.INTEGER
+    assert not fields["c"].nullable and not fields["c"].required

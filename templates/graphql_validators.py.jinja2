@@ -9,7 +9,7 @@ from typing import Any, Dict, List, Optional, Union
 import json
 import httpx
 from loguru import logger
-from pydantic import ValidationError
+from pydantic import TypeAdapter, ValidationError
 
 from models import {{ model_names|join(', ') }}
 from exceptions import (
@@ -108,39 +108,6 @@ class APIValidator:
             logger.error(f"Request error for {endpoint}: {e}")
             raise APIException(f"Request failed: {str(e)}")
 
-    def _coerce_list_ids(self, value: Any) -> Any:
-        """Coerce GraphQL object lists to ID strings when models expect scalars."""
-        if not isinstance(value, list):
-            return value
-        coerced = []
-        for item in value:
-            if isinstance(item, dict) and "id" in item:
-                coerced.append(str(item["id"]))
-            else:
-                coerced.append(item)
-        return coerced
-
-    def _coerce_payload(self, payload: Any) -> Any:
-        """Normalize common GraphQL list shapes before Pydantic validation."""
-        if not isinstance(payload, dict):
-            return payload
-        data = dict(payload)
-        for key in ("episode", "episodes", "characters", "residents"):
-            if key in data:
-                data[key] = self._coerce_list_ids(data[key])
-        for loc_key in ("origin", "location"):
-            if isinstance(data.get(loc_key), dict):
-                nested = dict(data[loc_key])
-                if "residents" in nested:
-                    nested["residents"] = self._coerce_list_ids(nested["residents"])
-                data[loc_key] = nested
-        if isinstance(data.get("results"), list):
-            data["results"] = [
-                self._coerce_payload(item) if isinstance(item, dict) else item
-                for item in data["results"]
-            ]
-        return data
-
     async def _execute_graphql(
         self,
         operation_type: str,
@@ -150,15 +117,10 @@ class APIValidator:
     ) -> Dict[str, Any]:
         """Execute a GraphQL operation and return the data payload."""
         keyword = "mutation" if operation_type == "mutation" else "query"
-        query = (
-            keyword
-            + " { "
-            + operation_name
-            + args_clause
-            + " { "
-            + selection
-            + " } }"
-        )
+        # Scalar-returning operations take no selection set
+        # Plain concatenation: double braces would be parsed by Jinja here
+        selection_set = (" { " + selection + " }") if selection else ""
+        query = keyword + " { " + operation_name + args_clause + selection_set + " }"
 
         cache_key = self._get_cache_key(query)
         cached = self._check_cache(cache_key)
@@ -197,7 +159,7 @@ class APIValidator:
         {% for param in gql.parameters %}
         {{ param.name }}: {{ param.type_annotation }}{% if not param.required %} = None{% endif %},
         {% endfor %}
-    ) -> {{ gql.response_model }}:
+    ) -> {{ gql.response_annotation }}:
         """
         Validate GraphQL {{ gql.operation_type }} {{ gql.operation_name }}.
         """
@@ -224,16 +186,27 @@ class APIValidator:
         )
 
         {% if gql.response_model != "Any" %}
-        expected_fields = set({{ gql.response_model }}.model_fields.keys())
-        actual_fields = set(payload.keys()) if isinstance(payload, dict) else set()
+        # Compare against the API's real keys (aliases), not attribute names
+        expected_fields = {
+            info.alias or name
+            for name, info in {{ gql.response_model }}.model_fields.items()
+        }
+        {% if gql.is_list %}
+        sample = payload[0] if isinstance(payload, list) and payload else None
+        {% else %}
+        sample = payload
+        {% endif %}
+        actual_fields = set(sample.keys()) if isinstance(sample, dict) else set()
         drift = self._detect_schema_drift(expected_fields, actual_fields)
         if drift:
             logger.warning(f"Schema drift for {{ gql.operation_name }}: {drift}")
 
         try:
-            return {{ gql.response_model }}.model_validate(
-                self._coerce_payload(payload)
-            )
+            {% if gql.is_list %}
+            return TypeAdapter({{ gql.response_annotation }}).validate_python(payload)
+            {% else %}
+            return {{ gql.response_model }}.model_validate(payload)
+            {% endif %}
         except ValidationError as e:
             raise ValidationException(
                 f"Response validation failed: {e.error_count()} errors",

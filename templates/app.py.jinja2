@@ -235,7 +235,7 @@ async def validate_api(request: ValidationRequest):
 {% for endpoint in api_schema.endpoints %}
 @app.post(
     "/validate{{ endpoint.path }}",
-    response_model={{ _get_response_model_name(endpoint) }},
+    response_model={{ _get_response_annotation(endpoint) }},
     tags=["Endpoints"],
 )
 async def validate_{{ endpoint.get_function_name() }}(

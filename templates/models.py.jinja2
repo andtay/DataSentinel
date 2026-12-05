@@ -24,7 +24,7 @@ class {{ model.name }}(BaseModel):
     {% if model.example %}
     
     Example:
-        {{ model.example | tojson(indent=8) }}
+        {{ model.example | pyrepr(8) }}
     {% endif %}
     """
     
@@ -36,16 +36,19 @@ class {{ model.name }}(BaseModel):
         {%- elif not field.required -%}
             default=None,
         {%- endif -%}
+        {%- if field.alias -%}
+            alias={{ field.alias | repr }},
+        {%- endif -%}
         {%- if field.description -%}
             description={{ field.description | repr }},
         {%- endif -%}
-        {%- if field.min_length is not none -%}
+        {%- if field.min_length is not none and _string_constraints(field) -%}
             min_length={{ field.min_length }},
         {%- endif -%}
-        {%- if field.max_length is not none -%}
+        {%- if field.max_length is not none and _string_constraints(field) -%}
             max_length={{ field.max_length }},
         {%- endif -%}
-        {%- if field.pattern -%}
+        {%- if field.pattern and _string_constraints(field) -%}
             pattern={{ field.pattern | repr }},
         {%- endif -%}
         {%- if field.min_value is not none -%}
@@ -86,8 +89,12 @@ class {{ model.name }}(BaseModel):
     {% endif %}
     
     model_config = {
+        # Accept both the API's original keys (aliases) and the snake_case
+        # attribute names; serialize with model_dump(by_alias=True) to emit
+        # the API's format.
+        "populate_by_name": True,
         "json_schema_extra": {
-            "example": {{ model.example | tojson if model.example else '{}' }}
+            "example": {{ model.example | pyrepr(12) if model.example else '{}' }}
         }
     }
 

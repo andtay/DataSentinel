@@ -163,6 +163,13 @@ responses>=0.24.1  # Mock HTTP responses
 freezegun>=1.4.0  # Time mocking
 
 # ============================================================================
+# Data-Contract Auditor (Phase 2) - orchestration
+# ============================================================================
+langgraph>=1.2,<2  # graph/ (StateGraph, interrupt, checkpointer)
+langgraph-checkpoint-sqlite>=3,<4  # graph/cli.py durable runs
+langchain-anthropic>=1.0,<2  # agent/anthropic_diagnoser.py (Claude via LangChain)
+
+# ============================================================================
 # Version Information
 # ============================================================================
 # This requirements file is for DataSentinel v1.0.0

@@ -42,6 +42,15 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# Data-contract auditor orchestration (graph/). The auditor/ core needs nothing extra.
+audit = [
+    "langgraph>=1.2,<2",
+    "langgraph-checkpoint-sqlite>=3,<4",
+]
+# LLM diagnoser (agent/anthropic_diagnoser.py)
+llm = [
+    "langchain-anthropic>=1.0,<2",
+]
 dev = [
     "pytest>=7.4.0",
     "pytest-asyncio>=0.21.0",
@@ -58,7 +67,8 @@ dev = [
 ]
 
 [project.scripts]
-datasentinel = "auto_sentinel:main"
+datasentinel = "auto_sentinel:run"
+datasentinel-audit = "graph.cli:main"
 
 [project.urls]
 Homepage = "https://github.com/yourusername/DataSentinel"
@@ -67,7 +77,7 @@ Repository = "https://github.com/yourusername/DataSentinel"
 Issues = "https://github.com/yourusername/DataSentinel/issues"
 
 [tool.setuptools]
-packages = ["config", "core", "parsers", "generators", "schemas"]
+packages = ["config", "core", "parsers", "generators", "schemas", "auditor", "agent", "graph"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -85,7 +95,8 @@ addopts = [
 markers = [
     "slow: marks tests as slow (deselect with '-m \"not slow\"')",
     "integration: marks tests as integration tests",
-    "unit: marks tests as unit tests"
+    "unit: marks tests as unit tests",
+    "llm: calls a real LLM API (opt-in: DATASENTINEL_LIVE_LLM=1, needs credentials, costs money)"
 ]
 asyncio_mode = "auto"
 
@@ -112,7 +123,7 @@ extend-exclude = '''
 profile = "black"
 line_length = 88
 skip_gitignore = true
-known_first_party = ["config", "core", "parsers", "generators", "schemas"]
+known_first_party = ["config", "core", "parsers", "generators", "schemas", "auditor", "agent", "graph"]
 
 [tool.mypy]
 python_version = "3.10"

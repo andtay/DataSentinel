@@ -57,7 +57,7 @@ def test_dockerfile_generator_dockerfile_content(sample_api_schema, temp_output_
     content = dockerfile.read_text(encoding="utf-8")
     
     # Check for multi-stage build
-    assert "FROM python:3.11-slim as builder" in content
+    assert "FROM python:3.11-slim AS builder" in content
     assert "FROM python:3.11-slim" in content
     
     # Check for labels
@@ -102,7 +102,7 @@ def test_dockerfile_generator_multi_stage(sample_api_schema, temp_output_dir):
     content = dockerfile.read_text(encoding="utf-8")
     
     # Check for builder stage
-    assert "as builder" in content
+    assert "AS builder" in content
     
     # Check for copying from builder
     assert "COPY --from=builder" in content
@@ -205,7 +205,11 @@ def test_dockerfile_generator_copy_files(sample_api_schema, temp_output_dir):
     assert "COPY models.py" in content
     assert "COPY validators.py" in content
     assert "COPY app.py" in content
-    assert "COPY core/" in content
+    # The generated service is self-contained: it ships runtime copies of
+    # exceptions.py / retry_handler.py instead of DataSentinel's core/ package
+    assert "COPY core/" not in content
+    assert "exceptions.py" in content
+    assert "retry_handler.py" in content
 
 
 def test_dockerfile_generator_pip_install(sample_api_schema, temp_output_dir):
