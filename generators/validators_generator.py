@@ -62,6 +62,7 @@ class ValidatorsGenerator:
         self.env.globals["_get_param_type_annotation"] = self._get_param_type_annotation
         self.env.globals["_get_response_model_name"] = self._get_response_model_name
         self.env.globals["_get_response_model"] = self._get_response_model
+        self.env.globals["_get_response_annotation"] = self._get_response_annotation
         
         logger.info(f"Initialized ValidatorsGenerator for {api_schema.title}")
     
@@ -116,6 +117,19 @@ class ValidatorsGenerator:
         if endpoint.response_model and endpoint.response_model.name in self.api_schema.models:
             return endpoint.response_model.name
         return "Any"
+
+    def _get_response_annotation(self, endpoint: Endpoint) -> str:
+        """
+        Get the full response type annotation, wrapping list bodies.
+
+        Args:
+            endpoint: Endpoint schema
+
+        Returns:
+            "Model", "List[Model]", "List[Any]" or "Any"
+        """
+        name = self._get_response_model_name(endpoint)
+        return f"List[{name}]" if endpoint.response_is_list else name
 
     def _get_response_model(self, endpoint: Endpoint) -> Optional[str]:
         """
@@ -179,9 +193,9 @@ class ValidatorsGenerator:
                     field.nested_model, depth - 1, visited
                 )
                 parts.append(
-                    f"{field.name} {{ {nested} }}"
+                    f"{field.alias or field.name} {{ {nested} }}"
                     if nested
-                    else f"{field.name} {{ id }}"
+                    else f"{field.alias or field.name} {{ id }}"
                 )
             elif field.type == FieldType.ARRAY:
                 if field.nested_model:
@@ -189,17 +203,17 @@ class ValidatorsGenerator:
                         field.nested_model, depth - 1, visited
                     )
                     parts.append(
-                        f"{field.name} {{ {nested} }}"
+                        f"{field.alias or field.name} {{ {nested} }}"
                         if nested
-                        else f"{field.name} {{ id }}"
+                        else f"{field.alias or field.name} {{ id }}"
                     )
                 else:
                     # Object lists are sometimes modeled as scalar arrays
-                    parts.append(f"{field.name} {{ id }}")
+                    parts.append(f"{field.alias or field.name} {{ id }}")
             elif field.name in ("residents", "characters") and field.type == FieldType.ARRAY:
                 continue
             else:
-                parts.append(field.name)
+                parts.append(field.alias or field.name)
         return " ".join(parts)
 
     def _build_graphql_operations(self) -> List[Dict[str, Any]]:

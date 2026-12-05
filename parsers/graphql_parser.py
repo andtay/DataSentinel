@@ -528,6 +528,18 @@ class GraphQLParser(BaseParser):
     
     def _graphql_type_to_field(self, name: str, gql_type: dict[str, Any]) -> FieldSchema:
         """
+        Convert a GraphQL type to FieldSchema, preserving the original name.
+
+        GraphQL field names are camelCase (e.g. charactersByIds); the alias keeps
+        that name so models validate real responses and generated selection
+        sets request the field under its real name.
+        """
+        field = self._build_graphql_field(name, gql_type)
+        field.alias = self._field_alias(name, field.name)
+        return field
+
+    def _build_graphql_field(self, name: str, gql_type: dict[str, Any]) -> FieldSchema:
+        """
         Convert GraphQL type to FieldSchema.
         
         Args:

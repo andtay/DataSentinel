@@ -176,3 +176,83 @@ def test_model_name_normalization():
     assert parser._normalize_model_name("userModel") == "UserModel"
 
 # Made with Bob
+
+
+# ---------------------------------------------------------------------------
+# Multi-sample inference: every item of a list contributes to the model
+# ---------------------------------------------------------------------------
+
+def _fields(model):
+    """Map field name -> FieldSchema for concise assertions."""
+    return {f.name: f for f in model.fields}
+
+
+def test_multi_sample_union_of_keys_and_nulls():
+    """Keys missing in some items, or null in any, become optional."""
+    parser = JSONInferenceParser("test.json")
+    model = parser._infer_model_from_json(
+        [
+            {"id": 1, "website": "https://a.com", "bio": "x"},
+            {"id": 2, "website": None},
+            {"id": 3, "website": "https://c.com", "extra": True},
+        ],
+        "User",
+    )
+    fields = _fields(model)
+    assert model.name == "UserItem"
+    assert list(fields) == ["id", "website", "bio", "extra"]  # first-seen order
+    assert fields["id"].required is True
+    assert fields["website"].required is False  # null in one item
+    assert fields["website"].type == FieldType.URL
+    assert fields["bio"].required is False  # missing in some items
+    assert fields["extra"].required is False
+
+
+def test_multi_sample_nested_objects_merge_keys():
+    """Nested objects are inferred from all items, not only the first one."""
+    parser = JSONInferenceParser("test.json")
+    root = parser._infer_model_from_json(
+        {"products": [
+            {"specs": {"ram": "16GB", "cpu": "M3"}},
+            {"specs": {"dpi": "1600"}},
+        ]},
+        "InferredModel",
+    )
+    models = parser._collect_all_models(root, None)
+    specs_model = models[_fields(models["ProductsItem"])["specs"].nested_model]
+    spec_fields = _fields(specs_model)
+    assert set(spec_fields) == {"ram", "cpu", "dpi"}
+    assert all(not f.required for f in spec_fields.values())
+
+
+def test_multi_sample_type_merging():
+    """int+float widen to float; incompatible types fall back to Any."""
+    parser = JSONInferenceParser("test.json")
+    model = parser.analyze_multiple_samples([
+        {"price": 10, "code": "A", "when": "2024-01-15T10:30:00Z"},
+        {"price": 9.5, "code": 7, "when": "not a date"},
+    ])
+    fields = _fields(model)
+    assert fields["price"].type == FieldType.FLOAT
+    assert fields["code"].type == FieldType.ANY
+    # A format is only assigned when every value matches it
+    assert fields["when"].type == FieldType.STRING
+    assert fields["when"].pattern is None
+
+
+def test_iso_datetime_is_datetime():
+    """ISO datetimes map to DATETIME (Pydantic rejects them as `date`)."""
+    parser = JSONInferenceParser("test.json")
+    model = parser._infer_model_from_json({"created": "2024-01-15T10:30:00Z", "day": "2024-01-15"})
+    fields = _fields(model)
+    assert fields["created"].type == FieldType.DATETIME
+    assert fields["day"].type == FieldType.DATE
+
+
+def test_aliases_and_keywords():
+    """Original keys are kept as aliases; Python keywords are renamed."""
+    parser = JSONInferenceParser("test.json")
+    fields = _fields(parser._infer_model_from_json({"isActive": True, "class": "a", "id": 1}))
+    assert fields["is_active"].alias == "isActive"
+    assert fields["class_"].alias == "class"
+    assert fields["id"].alias is None

@@ -4,6 +4,7 @@ Pydantic models generator.
 This module generates Pydantic v2 BaseModel classes from APISchema.
 """
 
+import pprint
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -46,9 +47,14 @@ class ModelsGenerator:
         
         # Register custom filters and functions
         self.env.filters['repr'] = repr
+        # Render values as Python literals (True/False/None). The built-in
+        # `tojson` filter emits JSON (true/false/null), which is not valid
+        # Python and made the generated models.py fail at import time.
+        self.env.filters['pyrepr'] = self._python_literal
         self.env.globals['_get_field_type_annotation'] = self._get_field_type_annotation
         self.env.globals['_has_field_args'] = self._has_field_args
         self.env.globals['_has_validators'] = self._has_validators
+        self.env.globals['_string_constraints'] = self._string_constraints
     
     def generate(self) -> Path:
         """
@@ -87,6 +93,23 @@ class ModelsGenerator:
                 details={"api_schema": self.api_schema.title}
             )
     
+    @staticmethod
+    def _python_literal(value: Any, indent: int = 0) -> str:
+        """
+        Format a value as a Python literal suitable for generated source code.
+
+        Args:
+            value: Value to format (typically a JSON-compatible example)
+            indent: Spaces to prepend to every line after the first
+
+        Returns:
+            Python source representation of the value
+        """
+        text = pprint.pformat(value, width=88, sort_dicts=False)
+        if indent:
+            text = text.replace("\n", "\n" + " " * indent)
+        return text
+
     def _get_field_type_annotation(self, field: FieldSchema) -> str:
         """
         Get Python type annotation for a field.
@@ -113,7 +136,14 @@ class ModelsGenerator:
         
         # Handle array type
         if field.type == FieldType.ARRAY:
-            if field.item_type:
+            if (
+                field.item_type == FieldType.OBJECT
+                and field.nested_model
+                and field.nested_model in self.api_schema.models
+            ):
+                # Array of objects: validate each item with its nested model
+                item_type = field.nested_model
+            elif field.item_type:
                 item_type = type_map.get(field.item_type, "Any")
             else:
                 item_type = "Any"
@@ -141,6 +171,17 @@ class ModelsGenerator:
         
         return base_type
     
+    # Types whose format is validated by the Pydantic type itself. String
+    # constraints (pattern/min_length/max_length) on them are redundant and
+    # make polyfactory refuse to build instances ("unsupported type").
+    FORMAT_TYPES = {
+        FieldType.EMAIL, FieldType.URL, FieldType.UUID, FieldType.DATE, FieldType.DATETIME,
+    }
+
+    def _string_constraints(self, field: FieldSchema) -> bool:
+        """Return True when pattern/min_length/max_length should be emitted."""
+        return field.type not in self.FORMAT_TYPES
+
     def _has_field_args(self, field: FieldSchema) -> bool:
         """
         Check if field needs Field() arguments.
@@ -153,6 +194,7 @@ class ModelsGenerator:
         """
         return (
             field.default is not None or
+            field.alias is not None or
             not field.required or
             field.description is not None or
             field.min_length is not None or

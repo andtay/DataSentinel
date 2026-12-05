@@ -177,7 +177,9 @@ def test_validators_generator_schema_drift_detection(sample_api_schema, temp_out
     content = output_file.read_text(encoding="utf-8")
     
     # Check for drift detection
-    assert "expected_fields = set(User.model_fields.keys())" in content
+    # Drift compares against the API's real keys (aliases), not attribute names
+    assert "info.alias or name" in content
+    assert "User.model_fields.items()" in content
     assert "drift = self._detect_schema_drift(expected_fields, actual_fields)" in content
     assert 'logger.warning(f"Schema drift detected' in content
 

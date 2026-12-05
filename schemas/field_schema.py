@@ -81,6 +81,14 @@ class FieldSchema(BaseModel):
     """
     
     name: str = Field(..., description="Field name (snake_case)")
+    alias: str | None = Field(
+        None,
+        description=(
+            "Original key in the source payload/spec when it differs from `name` "
+            "(e.g. 'firstName' for name='first_name'). Emitted as a Pydantic alias "
+            "so generated models accept real payloads."
+        ),
+    )
     type: FieldType = Field(..., description="Field type")
     required: bool = Field(True, description="Whether field is required")
     description: str | None = Field(None, description="Field description")

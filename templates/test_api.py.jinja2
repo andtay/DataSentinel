@@ -1,18 +1,70 @@
+{#-
+  Macros shared by the generated tests.
+
+  mock_payload(endpoint): JSON-serializable mock body for a successful response.
+    - model_dump(mode="json", by_alias=True): datetimes/UUIDs/URLs serialize
+      cleanly and keys use the API's original names (aliases).
+    - list endpoints get a one-item list.
+  call_args(endpoint, all_params): keyword arguments for the validator call.
+  assert_result(endpoint): type assertion matching the response shape.
+-#}
+{%- macro mock_payload(endpoint) -%}
+{%- if _get_response_model(endpoint) -%}
+{%- if endpoint.response_is_list -%}
+[{{ _get_response_model_name(endpoint) }}Factory.build().model_dump(mode="json", by_alias=True)]
+{%- else -%}
+{{ _get_response_model_name(endpoint) }}Factory.build().model_dump(mode="json", by_alias=True)
+{%- endif -%}
+{%- else -%}
+{"status": "success"}
+{%- endif -%}
+{%- endmacro -%}
+
+{%- macro call_args(endpoint, all_params=False) -%}
+{%- for param in endpoint.parameters -%}
+{%- if all_params or param.location == 'path' or (param.location == 'query' and param.required) %}
+        {{ param.name }}={{ _get_mock_param_value(param) }},
+{%- endif -%}
+{%- endfor -%}
+{%- endmacro -%}
+
+{%- macro assert_result(endpoint) -%}
+{%- if _get_response_model(endpoint) and endpoint.response_is_list -%}
+assert isinstance(result, list)
+    assert all(isinstance(item, {{ _get_response_model_name(endpoint) }}) for item in result)
+{%- elif _get_response_model(endpoint) -%}
+assert isinstance(result, {{ _get_response_model_name(endpoint) }})
+{%- else -%}
+assert result is not None
+{%- endif -%}
+{%- endmacro -%}
 """
 Auto-generated API tests for {{ api_schema.title }}.
 
 Generated: {{ generation_timestamp }}
 API Version: {{ api_schema.version }}
 
-This test suite uses pytest and polyfactory to test all API endpoints.
+This test suite uses pytest, pytest-asyncio, pytest-httpx and polyfactory.
+Install its dependencies with: pip install -r requirements-test.txt
 """
 
-import pytest
+import re
 from typing import Any, Dict
+
+import pytest
+import pytest_asyncio
 from polyfactory.factories.pydantic_factory import ModelFactory
 
 from models import {{ model_names|join(', ') }}
 from validators import APIValidator
+
+
+BASE_URL = "{{ api_schema.base_url.rstrip('/') }}"
+
+
+def _url(path: str) -> "re.Pattern[str]":
+    """Match BASE_URL + path, with or without a query string."""
+    return re.compile(re.escape(BASE_URL + path) + r"(\?.*)?$")
 
 
 # Pydantic model factories for generating test data
@@ -26,10 +78,12 @@ class {{ model_name }}Factory(ModelFactory[{{ model_name }}]):
 @pytest.fixture
 def api_base_url():
     """Base URL for API tests."""
-    return "{{ api_schema.base_url }}"
+    return BASE_URL
 
 
-@pytest.fixture
+# Async fixtures must be declared with pytest_asyncio.fixture: plain
+# @pytest.fixture on an async generator is rejected by pytest-asyncio >= 1.0.
+@pytest_asyncio.fixture
 async def api_validator(api_base_url):
     """Create API validator instance."""
     async with APIValidator(
@@ -45,210 +99,136 @@ def mock_response_data():
     """Generate mock response data for testing."""
     return {
         {% for model_name in model_names %}
-        "{{ model_name }}": {{ model_name }}Factory.build().model_dump(),
+        "{{ model_name }}": {{ model_name }}Factory.build().model_dump(mode="json", by_alias=True),
         {% endfor %}
     }
 
 {% for endpoint in api_schema.endpoints %}
+{% set fn = endpoint.get_function_name() %}
+{% set url_path = _get_mock_url_path(endpoint) %}
 # Tests for {{ endpoint.method }} {{ endpoint.path }}
 
 @pytest.mark.asyncio
-async def test_{{ endpoint.get_function_name() }}_success(api_validator, httpx_mock):
+async def test_{{ fn }}_success(api_validator, httpx_mock):
     """
     Test successful {{ endpoint.method }} {{ endpoint.path }}.
-    
+
     {{ endpoint.description or 'No description' }}
     """
-    # Arrange: Create mock response data
-    {% if _get_response_model(endpoint) %}
-    mock_data = {{ _get_response_model_name(endpoint) }}Factory.build()
-    {% else %}
-    mock_data = {"status": "success"}
-    {% endif %}
-    
-    # Mock the HTTP response
+    # Arrange: Mock a valid response
     httpx_mock.add_response(
         method="{{ endpoint.method }}",
-        url="{{ api_schema.base_url }}{{ endpoint.path }}",
-        json=mock_data.model_dump() if hasattr(mock_data, 'model_dump') else mock_data,
+        url=_url("{{ url_path }}"),
+        json={{ mock_payload(endpoint) }},
         status_code=200,
     )
-    
+
     # Act: Call the validator
-    {% if endpoint.parameters %}
-    result = await api_validator.validate_{{ endpoint.get_function_name() }}(
-        {% for param in endpoint.parameters %}
-        {% if param.location == 'path' %}
-        {{ param.name }}={{ _get_mock_param_value(param) }},
-        {% elif param.location == 'query' and param.required %}
-        {{ param.name }}={{ _get_mock_param_value(param) }},
-        {% endif %}
-        {% endfor %}
+    result = await api_validator.validate_{{ fn }}({{ call_args(endpoint) }}
     )
-    {% else %}
-    result = await api_validator.validate_{{ endpoint.get_function_name() }}()
-    {% endif %}
-    
+
     # Assert: Verify the result
-    {% if _get_response_model(endpoint) %}
-    assert isinstance(result, {{ _get_response_model_name(endpoint) }})
-    {% else %}
-    assert result is not None
-    {% endif %}
+    {{ assert_result(endpoint) }}
 
 
 @pytest.mark.asyncio
-async def test_{{ endpoint.get_function_name() }}_validation_error(api_validator, httpx_mock):
+async def test_{{ fn }}_validation_error(api_validator, httpx_mock):
     """
     Test {{ endpoint.method }} {{ endpoint.path }} with invalid response data.
-    
+
     Should raise ValidationException when response doesn't match schema.
     """
     from exceptions import ValidationException
-    
-    # Arrange: Create invalid response data
+
+    # Arrange: Mock a response that does not match the schema
     invalid_data = {"invalid": "data", "missing": "required_fields"}
-    
-    # Mock the HTTP response with invalid data
     httpx_mock.add_response(
         method="{{ endpoint.method }}",
-        url="{{ api_schema.base_url }}{{ endpoint.path }}",
+        url=_url("{{ url_path }}"),
         json=invalid_data,
         status_code=200,
     )
-    
+
     # Act & Assert: Should raise ValidationException
     with pytest.raises(ValidationException):
-        {% if endpoint.parameters %}
-        await api_validator.validate_{{ endpoint.get_function_name() }}(
-            {% for param in endpoint.parameters %}
-            {% if param.location == 'path' %}
-            {{ param.name }}={{ _get_mock_param_value(param) }},
-            {% elif param.location == 'query' and param.required %}
-            {{ param.name }}={{ _get_mock_param_value(param) }},
-            {% endif %}
-            {% endfor %}
+        await api_validator.validate_{{ fn }}({{ call_args(endpoint) }}
         )
-        {% else %}
-        await api_validator.validate_{{ endpoint.get_function_name() }}()
-        {% endif %}
 
 
 @pytest.mark.asyncio
-async def test_{{ endpoint.get_function_name() }}_http_error(api_validator, httpx_mock):
+async def test_{{ fn }}_http_error(api_validator, httpx_mock):
     """
     Test {{ endpoint.method }} {{ endpoint.path }} with HTTP error.
-    
+
     Should raise APIException when HTTP request fails.
     """
     from exceptions import APIException
-    
-    # Mock HTTP error response
+
+    # Arrange: Mock an HTTP error (4xx errors are not retried)
     httpx_mock.add_response(
         method="{{ endpoint.method }}",
-        url="{{ api_schema.base_url }}{{ endpoint.path }}",
+        url=_url("{{ url_path }}"),
         status_code=404,
         json={"error": "Not found"},
     )
-    
+
     # Act & Assert: Should raise APIException
     with pytest.raises(APIException):
-        {% if endpoint.parameters %}
-        await api_validator.validate_{{ endpoint.get_function_name() }}(
-            {% for param in endpoint.parameters %}
-            {% if param.location == 'path' %}
-            {{ param.name }}={{ _get_mock_param_value(param) }},
-            {% elif param.location == 'query' and param.required %}
-            {{ param.name }}={{ _get_mock_param_value(param) }},
-            {% endif %}
-            {% endfor %}
+        await api_validator.validate_{{ fn }}({{ call_args(endpoint) }}
         )
-        {% else %}
-        await api_validator.validate_{{ endpoint.get_function_name() }}()
-        {% endif %}
 
 
 @pytest.mark.asyncio
-async def test_{{ endpoint.get_function_name() }}_schema_drift(api_validator, httpx_mock):
+async def test_{{ fn }}_schema_drift(api_validator, httpx_mock):
     """
     Test {{ endpoint.method }} {{ endpoint.path }} with schema drift.
-    
+
     Should detect when response has extra or missing fields.
     """
-    # Arrange: Create response with extra fields
-    {% if _get_response_model(endpoint) %}
-    mock_data = {{ _get_response_model_name(endpoint) }}Factory.build()
-    response_data = mock_data.model_dump()
-    response_data["extra_field"] = "unexpected"
+    # Arrange: Add an unexpected field to a valid payload
+    response_data = {{ mock_payload(endpoint) }}
+    {% if endpoint.response_is_list %}
+    for item in response_data:
+        if isinstance(item, dict):
+            item["extra_field"] = "unexpected"
     {% else %}
-    response_data = {"status": "success", "extra_field": "unexpected"}
+    response_data["extra_field"] = "unexpected"
     {% endif %}
-    
-    # Mock the HTTP response
     httpx_mock.add_response(
         method="{{ endpoint.method }}",
-        url="{{ api_schema.base_url }}{{ endpoint.path }}",
+        url=_url("{{ url_path }}"),
         json=response_data,
         status_code=200,
     )
-    
+
     # Act: Call the validator (should log warning but not fail)
-    {% if endpoint.parameters %}
-    result = await api_validator.validate_{{ endpoint.get_function_name() }}(
-        {% for param in endpoint.parameters %}
-        {% if param.location == 'path' %}
-        {{ param.name }}={{ _get_mock_param_value(param) }},
-        {% elif param.location == 'query' and param.required %}
-        {{ param.name }}={{ _get_mock_param_value(param) }},
-        {% endif %}
-        {% endfor %}
+    result = await api_validator.validate_{{ fn }}({{ call_args(endpoint) }}
     )
-    {% else %}
-    result = await api_validator.validate_{{ endpoint.get_function_name() }}()
-    {% endif %}
-    
+
     # Assert: Should still return valid result despite drift
-    {% if _get_response_model(endpoint) %}
-    assert isinstance(result, {{ _get_response_model_name(endpoint) }})
-    {% else %}
-    assert result is not None
-    {% endif %}
+    {{ assert_result(endpoint) }}
 
 {% if endpoint.parameters %}
 
 @pytest.mark.asyncio
-async def test_{{ endpoint.get_function_name() }}_with_parameters(api_validator, httpx_mock):
+async def test_{{ fn }}_with_parameters(api_validator, httpx_mock):
     """
-    Test {{ endpoint.method }} {{ endpoint.path }} with various parameter combinations.
+    Test {{ endpoint.method }} {{ endpoint.path }} with all parameters set.
     """
-    # Arrange: Create mock response
-    {% if _get_response_model(endpoint) %}
-    mock_data = {{ _get_response_model_name(endpoint) }}Factory.build()
-    {% else %}
-    mock_data = {"status": "success"}
-    {% endif %}
-    
-    # Mock the HTTP response
+    # Arrange: Mock a valid response
     httpx_mock.add_response(
         method="{{ endpoint.method }}",
-        url="{{ api_schema.base_url }}{{ endpoint.path }}",
-        json=mock_data.model_dump() if hasattr(mock_data, 'model_dump') else mock_data,
+        url=_url("{{ url_path }}"),
+        json={{ mock_payload(endpoint) }},
         status_code=200,
     )
-    
-    # Act: Test with different parameter values
-    result = await api_validator.validate_{{ endpoint.get_function_name() }}(
-        {% for param in endpoint.parameters %}
-        {{ param.name }}={{ _get_mock_param_value(param) }},
-        {% endfor %}
+
+    # Act: Pass every parameter, optional ones included
+    result = await api_validator.validate_{{ fn }}({{ call_args(endpoint, all_params=True) }}
     )
-    
+
     # Assert
-    {% if _get_response_model(endpoint) %}
-    assert isinstance(result, {{ _get_response_model_name(endpoint) }})
-    {% else %}
-    assert result is not None
-    {% endif %}
+    {{ assert_result(endpoint) }}
 {% endif %}
 
 {% endfor %}
@@ -260,64 +240,46 @@ async def test_api_validator_context_manager(api_base_url):
     """Test APIValidator as async context manager."""
     async with APIValidator(base_url=api_base_url) as validator:
         assert validator._client is not None
-    
-    # Client should be closed after context exit
-    # Note: We can't directly test this without accessing private attributes
 
+{% if api_schema.endpoints %}
+{% set first_endpoint = api_schema.endpoints[0] %}
+{% set first_fn = first_endpoint.get_function_name() %}
+{% set first_url = _get_mock_url_path(first_endpoint) %}
 
 @pytest.mark.asyncio
 async def test_api_validator_caching(api_base_url, httpx_mock):
-    """Test response caching functionality."""
-    # Arrange: Create mock response
-    {% if model_names %}
-    mock_data = {{ model_names[0] }}Factory.build()
-    {% else %}
-    mock_data = {"status": "success"}
-    {% endif %}
-    
+    """Test response caching functionality (only one HTTP response is mocked)."""
     httpx_mock.add_response(
-        method="GET",
-        url=f"{api_base_url}{{ api_schema.endpoints[0].path if api_schema.endpoints else '/test' }}",
-        json=mock_data.model_dump() if hasattr(mock_data, 'model_dump') else mock_data,
+        method="{{ first_endpoint.method }}",
+        url=_url("{{ first_url }}"),
+        json={{ mock_payload(first_endpoint) }},
         status_code=200,
     )
-    
+
     # Act: Make two requests with caching enabled
     async with APIValidator(base_url=api_base_url, enable_cache=True) as validator:
-        {% if api_schema.endpoints %}
-        {% set first_endpoint = api_schema.endpoints[0] %}
-        result1 = await validator.validate_{{ first_endpoint.get_function_name() }}(
-            {% for param in first_endpoint.parameters %}
-            {% if param.location == 'path' %}
-            {{ param.name }}={{ _get_mock_param_value(param) }},
-            {% endif %}
-            {% endfor %}
+        result1 = await validator.validate_{{ first_fn }}({{ call_args(first_endpoint) }}
         )
-        result2 = await validator.validate_{{ first_endpoint.get_function_name() }}(
-            {% for param in first_endpoint.parameters %}
-            {% if param.location == 'path' %}
-            {{ param.name }}={{ _get_mock_param_value(param) }},
-            {% endif %}
-            {% endfor %}
+        result2 = await validator.validate_{{ first_fn }}({{ call_args(first_endpoint) }}
         )
-        
-        # Assert: Both results should be identical (from cache)
-        assert result1 == result2
-        {% endif %}
+
+    # Assert: Both results should be identical (second one from cache)
+    assert result1 == result2
+{% endif %}
 
 
 @pytest.mark.asyncio
 async def test_validation_report():
     """Test ValidationReport functionality."""
     from validators import ValidationReport
-    
+
     report = ValidationReport()
-    
+
     # Add some results
     report.add_result("/users", True)
     report.add_result("/posts", False, error="Validation failed")
     report.add_result("/comments", True, drift={"extra": ["field1"]})
-    
+
     # Get summary
     summary = report.get_summary()
     assert summary["total"] == 3
@@ -325,17 +287,18 @@ async def test_validation_report():
     assert summary["failed"] == 1
     assert summary["drift_detected"] == 1
     assert summary["success_rate"] == pytest.approx(66.67, rel=0.01)
-    
+
     # Get failed endpoints
     failed = report.get_failed_endpoints()
     assert len(failed) == 1
     assert failed[0]["endpoint"] == "/posts"
-    
+
     # Get drift endpoints
     drift = report.get_drift_endpoints()
     assert len(drift) == 1
     assert drift[0]["endpoint"] == "/comments"
 
+{% if api_schema.endpoints %}
 
 # Performance tests
 
@@ -344,41 +307,27 @@ async def test_validation_report():
 async def test_concurrent_requests(api_base_url, httpx_mock):
     """Test handling multiple concurrent requests."""
     import asyncio
-    
-    # Arrange: Mock multiple responses
-    {% if model_names %}
-    mock_data = {{ model_names[0] }}Factory.build()
-    {% else %}
-    mock_data = {"status": "success"}
-    {% endif %}
-    
+
+    # Arrange: Mock one response per request
     for _ in range(10):
         httpx_mock.add_response(
-            method="GET",
-            url=f"{api_base_url}{{ api_schema.endpoints[0].path if api_schema.endpoints else '/test' }}",
-            json=mock_data.model_dump() if hasattr(mock_data, 'model_dump') else mock_data,
+            method="{{ first_endpoint.method }}",
+            url=_url("{{ first_url }}"),
+            json={{ mock_payload(first_endpoint) }},
             status_code=200,
         )
-    
+
     # Act: Make concurrent requests
     async with APIValidator(base_url=api_base_url) as validator:
-        {% if api_schema.endpoints %}
-        {% set first_endpoint = api_schema.endpoints[0] %}
         tasks = [
-            validator.validate_{{ first_endpoint.get_function_name() }}(
-                {% for param in first_endpoint.parameters %}
-                {% if param.location == 'path' %}
-                {{ param.name }}={{ _get_mock_param_value(param) }},
-                {% endif %}
-                {% endfor %}
+            validator.validate_{{ first_fn }}({{ call_args(first_endpoint) }}
             )
             for _ in range(10)
         ]
         results = await asyncio.gather(*tasks)
-        
-        # Assert: All requests should succeed
-        assert len(results) == 10
-        {% endif %}
+
+    # Assert: All requests should succeed
+    assert len(results) == 10
 
 
 # Edge case tests
@@ -387,46 +336,31 @@ async def test_concurrent_requests(api_base_url, httpx_mock):
 async def test_empty_response(api_validator, httpx_mock):
     """Test handling of empty response."""
     httpx_mock.add_response(
-        method="GET",
-        url="{{ api_schema.base_url }}{{ api_schema.endpoints[0].path if api_schema.endpoints else '/test' }}",
+        method="{{ first_endpoint.method }}",
+        url=_url("{{ first_url }}"),
         json={},
         status_code=200,
     )
-    
-    {% if api_schema.endpoints %}
-    {% set first_endpoint = api_schema.endpoints[0] %}
+
     # Should handle empty response gracefully
     with pytest.raises(Exception):  # Could be ValidationException or other
-        await api_validator.validate_{{ first_endpoint.get_function_name() }}(
-            {% for param in first_endpoint.parameters %}
-            {% if param.location == 'path' %}
-            {{ param.name }}={{ _get_mock_param_value(param) }},
-            {% endif %}
-            {% endfor %}
+        await api_validator.validate_{{ first_fn }}({{ call_args(first_endpoint) }}
         )
-    {% endif %}
 
 
 @pytest.mark.asyncio
 async def test_malformed_json(api_validator, httpx_mock):
     """Test handling of malformed JSON response."""
+    from exceptions import ValidationException
+
     httpx_mock.add_response(
-        method="GET",
-        url="{{ api_schema.base_url }}{{ api_schema.endpoints[0].path if api_schema.endpoints else '/test' }}",
+        method="{{ first_endpoint.method }}",
+        url=_url("{{ first_url }}"),
         content=b"not valid json",
         status_code=200,
     )
-    
-    {% if api_schema.endpoints %}
-    {% set first_endpoint = api_schema.endpoints[0] %}
-    from exceptions import ValidationException
-    
+
     with pytest.raises(ValidationException):
-        await api_validator.validate_{{ first_endpoint.get_function_name() }}(
-            {% for param in first_endpoint.parameters %}
-            {% if param.location == 'path' %}
-            {{ param.name }}={{ _get_mock_param_value(param) }},
-            {% endif %}
-            {% endfor %}
+        await api_validator.validate_{{ first_fn }}({{ call_args(first_endpoint) }}
         )
-    {% endif %}
+{% endif %}

@@ -58,6 +58,7 @@ class AppGenerator:
         
         # Register custom filters and globals
         self.env.globals["_get_response_model_name"] = self._get_response_model_name
+        self.env.globals["_get_response_annotation"] = self._get_response_annotation
         self.env.globals["_get_param_type_annotation"] = self._get_param_type_annotation
         self.env.globals["_get_default_param_value"] = self._get_default_param_value
         
@@ -81,6 +82,19 @@ class AppGenerator:
             return endpoint.response_model.name
         return "Any"
     
+    def _get_response_annotation(self, endpoint: Endpoint) -> str:
+        """
+        Get the full response type annotation, wrapping list bodies.
+
+        Args:
+            endpoint: Endpoint schema
+
+        Returns:
+            "Model", "List[Model]", "List[Any]" or "Any"
+        """
+        name = self._get_response_model_name(endpoint)
+        return f"List[{name}]" if endpoint.response_is_list else name
+
     def _get_param_type_annotation(self, param: Parameter) -> str:
         """
         Get Python type annotation for a parameter.

@@ -113,7 +113,11 @@ class Endpoint(BaseModel):
     # Request/Response models
     request_model: ModelSchema | None = Field(None, description="Request body model")
     response_model: ModelSchema = Field(..., description="Response body model")
-    
+    response_is_list: bool = Field(
+        False,
+        description="True when the response body is a JSON array of response_model items",
+    )
+
     # Parameters
     parameters: list[Parameter] = Field(
         default_factory=list,

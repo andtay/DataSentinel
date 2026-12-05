@@ -46,6 +46,8 @@ class JSONInferenceParser(BaseParser):
         """
         super().__init__(source, auth_handler=auth_handler)
         self.infer_patterns = True  # Detect patterns in strings
+        # Nested models discovered during inference (name -> model)
+        self._nested_models: dict[str, ModelSchema] = {}
     
     async def parse(self) -> APISchema:
         """
@@ -73,7 +75,8 @@ class JSONInferenceParser(BaseParser):
         else:
             base_url = "http://localhost"
         
-        # Infer model from JSON structure
+        # Infer model from JSON structure (fresh nested-model registry)
+        self._nested_models = {}
         inferred_model = self._infer_model_from_json(json_data, "InferredModel")
         
         # Collect all models (including nested ones)
@@ -88,6 +91,8 @@ class JSONInferenceParser(BaseParser):
             operation_id="get_data",
             request_model=None,
             response_model=inferred_model,  # Keep as ModelSchema object
+            # A top-level JSON array means the endpoint returns a list of items
+            response_is_list=isinstance(json_data, list),
             auth_required=False,
             deprecated=False
         )
@@ -138,180 +143,248 @@ class JSONInferenceParser(BaseParser):
         model_name: str = "InferredModel"
     ) -> ModelSchema:
         """
-        Recursively infer Pydantic model from JSON structure.
-        
+        Infer a Pydantic model from a JSON value.
+
+        Objects are analyzed as a single sample; arrays are analyzed using
+        ALL their object items (multi-sample inference), producing a model
+        named ``<model_name>Item``.
+
         Args:
             data: JSON data to analyze
             model_name: Name for the model
-            
+
         Returns:
-            ModelSchema with inferred fields
-            
+            ModelSchema with inferred fields (nested models are registered
+            in self._nested_models)
+
         Raises:
-            ParserError: If data cannot be inferred
+            ParserError: If data contains no JSON object to infer from
         """
         if isinstance(data, dict):
-            fields: list[FieldSchema] = []
-            
-            for key, value in data.items():
-                field = self._infer_field_from_value(key, value)
-                fields.append(field)
-            
-            return ModelSchema(
-                name=self._normalize_model_name(model_name),
-                fields=fields,
-                description=f"Inferred from JSON data",
-                example=data if isinstance(data, dict) else None
-            )
-        
-        elif isinstance(data, list) and len(data) > 0:
-            # Infer from first item (could be enhanced with multi-sample analysis)
-            return self._infer_model_from_json(data[0], f"{model_name}Item")
-        
-        else:
+            return self._infer_model_from_samples([data], model_name)
+
+        if isinstance(data, list) and any(isinstance(item, dict) for item in data):
+            return self._infer_model_from_samples(data, f"{model_name}Item")
+
+        raise ParserError(
+            "Cannot infer model from non-dict, non-list data",
+            details={"data_type": type(data).__name__}
+        )
+
+    def _infer_model_from_samples(
+        self, samples: list[Any], model_name: str
+    ) -> ModelSchema:
+        """
+        Infer one model from several JSON objects describing the same entity.
+
+        Rules (applied per key, across all samples):
+        - The field set is the union of keys, in first-seen order.
+        - A field is required only if it is present in every sample and is
+          never null; otherwise it becomes Optional[...] = None.
+        - The type comes from all non-null values (int + float -> float,
+          incompatible types -> Any).
+        - Nested objects / arrays of objects are inferred from all their
+          values, so keys seen only in some items become optional fields.
+
+        Args:
+            samples: JSON values; non-dict entries are ignored
+            model_name: Name for the model
+
+        Returns:
+            ModelSchema for the samples
+
+        Raises:
+            ParserError: If no sample is a JSON object
+        """
+        dict_samples = [s for s in samples if isinstance(s, dict)]
+        if not dict_samples:
             raise ParserError(
-                "Cannot infer model from non-dict, non-list data",
-                details={"data_type": type(data).__name__}
+                "Cannot infer model: no JSON objects among samples",
+                details={"model": model_name, "samples": len(samples)},
             )
-    
+
+        # Collect the values of every key across samples
+        values_by_key: dict[str, list[Any]] = {}
+        for sample in dict_samples:
+            for key, value in sample.items():
+                values_by_key.setdefault(key, []).append(value)
+
+        fields: list[FieldSchema] = []
+        for key, values in values_by_key.items():
+            field = self._infer_field_from_values(key, values)
+            present_in_all = len(values) == len(dict_samples)
+            never_null = all(v is not None for v in values)
+            field.required = present_in_all and never_null
+            fields.append(field)
+
+        count = len(dict_samples)
+        return ModelSchema(
+            name=self._normalize_model_name(model_name),
+            fields=fields,
+            description=f"Inferred from {count} JSON sample{'s' if count != 1 else ''}",
+            example=dict_samples[0],
+        )
+
     def _infer_field_from_value(self, name: str, value: Any) -> FieldSchema:
         """
-        Infer field schema from a value.
-        
+        Infer field schema from a single value (single-sample convenience).
+
         Args:
             name: Field name
             value: Field value
-            
+
         Returns:
             FieldSchema with inferred type and constraints
         """
-        # Normalize field name
+        return self._infer_field_from_values(name, [value])
+
+    def _infer_field_from_values(self, name: str, values: list[Any]) -> FieldSchema:
+        """
+        Infer a field schema from every value observed for one key.
+
+        Args:
+            name: Original key name
+            values: All observed values (may include None)
+
+        Returns:
+            FieldSchema (``required`` is decided by the caller)
+        """
         field_name = self._normalize_field_name(name)
-        
-        # Infer type
-        field_type = self._infer_field_type(value)
-        
-        # Create base field
+        non_null = [v for v in values if v is not None]
+        field_type = self._merge_types(non_null)
+
         field = FieldSchema(
             name=field_name,
+            alias=self._field_alias(name, field_name),
             type=field_type,
-            required=True,  # Assume required unless we have multiple samples
-            description=f"Inferred from sample data",
-            default=None,
-            pattern=None,
-            min_length=None,
-            max_length=None,
-            min_value=None,
-            max_value=None,
-            multiple_of=None,
-            enum_values=None,
-            item_type=None,
-            min_items=None,
-            max_items=None,
-            unique_items=False,
-            nested_model=None,
-            additional_properties=False,
-            example=None,
-            deprecated=False,
-            read_only=False,
-            write_only=False
+            required=True,
+            description="Inferred from sample data",
+            example=non_null[0] if non_null else None,
         )
-        
-        # Add type-specific constraints
-        if field_type == FieldType.STRING and isinstance(value, str):
-            # Detect patterns
-            if self.infer_patterns:
-                pattern_result = self._detect_string_pattern(value)
-                if pattern_result:
-                    pattern_name, pattern_regex = pattern_result
-                    field.pattern = pattern_regex
-                    
-                    # Update type based on detected pattern
-                    if pattern_name == "email":
-                        field.type = FieldType.EMAIL
-                    elif pattern_name == "url":
-                        field.type = FieldType.URL
-                    elif pattern_name == "uuid":
-                        field.type = FieldType.UUID
-                    elif pattern_name in ("iso_date", "iso_datetime"):
-                        field.type = FieldType.DATE
-            
-            # Add length constraints
-            if value:
-                field.min_length = 1
-                field.max_length = max(len(value) * 2, 255)  # Reasonable max
-        
-        elif field_type == FieldType.INTEGER and isinstance(value, int):
-            # Add range constraints based on value
-            field.min_value = 0 if value >= 0 else value - 1000
-            field.max_value = value + 1000
-        
-        elif field_type == FieldType.FLOAT and isinstance(value, float):
-            # Add range constraints
-            field.min_value = 0.0 if value >= 0 else value - 1000.0
-            field.max_value = value + 1000.0
-        
-        elif field_type == FieldType.ARRAY and isinstance(value, list):
-            # Infer item type
-            if len(value) > 0:
-                first_item = value[0]
-                field.item_type = self._infer_field_type(first_item)
-                
-                # If items are objects, create nested model
-                if isinstance(first_item, dict):
-                    nested_model_name = f"{field_name.title().replace('_', '')}Item"
-                    field.nested_model = nested_model_name
-            
-            # Add array constraints
+
+        if field_type == FieldType.STRING:
+            self._apply_string_inference(field, non_null)
+
+        elif field_type == FieldType.INTEGER:
+            # Bounds derived from ALL observed values (still heuristic)
+            field.min_value = 0 if min(non_null) >= 0 else min(non_null) - 1000
+            field.max_value = max(non_null) + 1000
+
+        elif field_type == FieldType.FLOAT:
+            numbers = [float(v) for v in non_null]
+            field.min_value = 0.0 if min(numbers) >= 0 else min(numbers) - 1000.0
+            field.max_value = max(numbers) + 1000.0
+
+        elif field_type == FieldType.ARRAY:
+            items = [item for lst in non_null for item in lst]
+            non_null_items = [i for i in items if i is not None]
+            if non_null_items:
+                field.item_type = self._merge_types(non_null_items)
+            if field.item_type == FieldType.OBJECT:
+                # One item model inferred from the items of every sample
+                field.nested_model = self._register_nested_model(
+                    f"{field_name}_item", non_null_items
+                )
+            longest = max((len(lst) for lst in non_null), default=0)
             field.min_items = 0
-            field.max_items = max(len(value) * 2, 100)
-        
-        elif field_type == FieldType.OBJECT and isinstance(value, dict):
-            # Create nested model
-            nested_model_name = f"{field_name.title().replace('_', '')}"
-            field.nested_model = self._normalize_model_name(nested_model_name)
-        
-        # Add example
-        field.example = value
-        
+            field.max_items = max(longest * 2, 100)
+
+        elif field_type == FieldType.OBJECT:
+            field.nested_model = self._register_nested_model(
+                field_name.title().replace("_", ""), non_null
+            )
+
         return field
-    
+
+    def _apply_string_inference(self, field: FieldSchema, values: list[str]) -> None:
+        """
+        Detect a format shared by ALL string values and set length bounds.
+
+        A format type (email, url, uuid, date, datetime) is only assigned when
+        every observed value matches the same pattern; otherwise the field
+        stays a plain string.
+        """
+        if self.infer_patterns and values:
+            detected = {self._detect_string_pattern(v) for v in values}
+            if len(detected) == 1 and None not in detected:
+                pattern_name, pattern_regex = next(iter(detected))
+                field.pattern = pattern_regex
+                field.type = {
+                    "email": FieldType.EMAIL,
+                    "url": FieldType.URL,
+                    "uuid": FieldType.UUID,
+                    "iso_date": FieldType.DATE,
+                    # Must be DATETIME: Pydantic rejects "2024-01-15T10:30:00Z"
+                    # as a `date` (date_from_datetime_inexact).
+                    "iso_datetime": FieldType.DATETIME,
+                }[pattern_name]
+
+        if values:
+            if all(values):
+                field.min_length = 1
+            field.max_length = max(max(len(v) for v in values) * 2, 255)
+
+    def _merge_types(self, values: list[Any]) -> FieldType:
+        """
+        Merge the types of several non-null values into one FieldType.
+
+        Returns ANY for no values or incompatible types, FLOAT for a mix of
+        integers and floats.
+        """
+        types = {self._infer_field_type(v) for v in values}
+        if not types:
+            return FieldType.ANY
+        if len(types) == 1:
+            return types.pop()
+        if types == {FieldType.INTEGER, FieldType.FLOAT}:
+            return FieldType.FLOAT
+        logger.debug(f"Incompatible types {sorted(t.value for t in types)}, using ANY")
+        return FieldType.ANY
+
+    def _register_nested_model(self, base_name: str, samples: list[Any]) -> str:
+        """
+        Infer and register a nested model from all its samples.
+
+        Args:
+            base_name: Preferred model name (normalized to PascalCase)
+            samples: All observed objects for this nested position
+
+        Returns:
+            Registered model name (suffixed if the name is already taken)
+        """
+        name = self._normalize_model_name(base_name) or "NestedModel"
+        candidate, counter = name, 2
+        while candidate in self._nested_models:
+            candidate = f"{name}{counter}"
+            counter += 1
+
+        # Reserve the name before recursing so deeper levels don't take it
+        self._nested_models[candidate] = None  # type: ignore[assignment]
+        dict_samples = [s for s in samples if isinstance(s, dict)]
+        if dict_samples:
+            model = self._infer_model_from_samples(dict_samples, candidate)
+        else:
+            model = ModelSchema(name=candidate, fields=[], description="Empty object")
+        self._nested_models[candidate] = model
+        return candidate
+
     def _collect_all_models(self, root_model: ModelSchema, json_data: Any) -> dict[str, ModelSchema]:
         """
-        Collect all models including nested ones.
-        
+        Collect the root model plus every nested model registered during inference.
+
         Args:
             root_model: The root model
-            json_data: Original JSON data
-            
+            json_data: Original JSON data (kept for API compatibility)
+
         Returns:
-            Dictionary of all models
+            Dictionary of all models, root first
         """
         models = {root_model.name: root_model}
-        
-        # Recursively collect nested models
-        def collect_nested(model: ModelSchema, data: Any):
-            for field in model.fields:
-                if field.nested_model:
-                    # Find the corresponding data
-                    field_data = None
-                    if isinstance(data, dict) and field.name in data:
-                        field_data = data[field.name]
-                        
-                        # Handle arrays
-                        if field.type == FieldType.ARRAY and isinstance(field_data, list) and len(field_data) > 0:
-                            field_data = field_data[0]
-                        
-                        # Create nested model if not already exists
-                        if field.nested_model not in models and field_data:
-                            nested_model = self._infer_model_from_json(field_data, field.nested_model)
-                            models[nested_model.name] = nested_model
-                            collect_nested(nested_model, field_data)
-        
-        collect_nested(root_model, json_data)
+        for name, model in self._nested_models.items():
+            if model is not None and name not in models:
+                models[name] = model
         return models
-        return field
-    
+
     def _infer_field_type(self, value: Any) -> FieldType:
         """
         Infer field type from value.
@@ -393,56 +466,18 @@ class JSONInferenceParser(BaseParser):
     def analyze_multiple_samples(self, samples: list[dict[str, Any]]) -> ModelSchema:
         """
         Analyze multiple JSON samples to detect optional fields.
-        
-        This method compares multiple samples to determine which fields
-        are consistently present (required) vs sometimes missing (optional).
-        
+
+        Fields missing from some samples (or null in any) become optional.
+        Nested models are registered in self._nested_models.
+
         Args:
             samples: List of JSON objects to analyze
-            
+
         Returns:
             ModelSchema with accurate required/optional field detection
         """
         if not samples:
             raise ParserError("No samples provided for analysis")
-        
-        # Collect all field names across samples
-        all_fields: dict[str, list[Any]] = {}
-        
-        for sample in samples:
-            if not isinstance(sample, dict):
-                continue
-            
-            for key, value in sample.items():
-                if key not in all_fields:
-                    all_fields[key] = []
-                all_fields[key].append(value)
-        
-        # Infer fields
-        fields: list[FieldSchema] = []
-        
-        for field_name, values in all_fields.items():
-            # Determine if field is required (present in all samples)
-            is_required = len(values) == len(samples)
-            
-            # Infer type from first non-None value
-            non_none_values = [v for v in values if v is not None]
-            if non_none_values:
-                representative_value = non_none_values[0]
-            else:
-                representative_value = None
-            
-            # Create field
-            field = self._infer_field_from_value(field_name, representative_value)
-            field.required = is_required
-            
-            fields.append(field)
-        
-        return ModelSchema(
-            name="InferredModel",
-            fields=fields,
-            description=f"Inferred from {len(samples)} samples",
-            example=None
-        )
+        return self._infer_model_from_samples(samples, "InferredModel")
 
 # Made with Bob

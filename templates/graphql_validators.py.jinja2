@@ -224,7 +224,11 @@ class APIValidator:
         )
 
         {% if gql.response_model != "Any" %}
-        expected_fields = set({{ gql.response_model }}.model_fields.keys())
+        # Compare against the API's real keys (aliases), not attribute names
+        expected_fields = {
+            info.alias or name
+            for name, info in {{ gql.response_model }}.model_fields.items()
+        }
         actual_fields = set(payload.keys()) if isinstance(payload, dict) else set()
         drift = self._detect_schema_drift(expected_fields, actual_fields)
         if drift:
