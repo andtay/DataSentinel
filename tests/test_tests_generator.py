@@ -164,7 +164,8 @@ def test_tests_generator_validation_error_tests(sample_api_schema, temp_output_d
     
     # Check for validation error test
     assert "async def test_get_user_validation_error(" in content
-    assert "from core.exceptions import ValidationException" in content
+    # Generated suites import the runtime exceptions shipped next to them
+    assert "from exceptions import ValidationException" in content
     assert "with pytest.raises(ValidationException):" in content
 
 
@@ -177,7 +178,7 @@ def test_tests_generator_http_error_tests(sample_api_schema, temp_output_dir):
     
     # Check for HTTP error test
     assert "async def test_get_user_http_error(" in content
-    assert "from core.exceptions import APIException" in content
+    assert "from exceptions import APIException" in content
     assert "status_code=404" in content
     assert "with pytest.raises(APIException):" in content
 

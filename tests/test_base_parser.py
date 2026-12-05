@@ -68,7 +68,8 @@ class TestBaseParserInitialization:
         path = Path("/path/to/spec.yaml")
         parser = TestParser(path)
         
-        assert parser.source == "/path/to/spec.yaml"
+        # str(Path) uses the OS separator (backslashes on Windows)
+        assert parser.source == str(path)
     
     def test_initialization_with_url(self):
         """Test initialization with URL."""

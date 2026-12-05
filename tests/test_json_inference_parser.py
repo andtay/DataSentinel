@@ -188,7 +188,7 @@ def _fields(model):
 
 
 def test_multi_sample_union_of_keys_and_nulls():
-    """Keys missing in some items, or null in any, become optional."""
+    """Missing keys -> not required; observed nulls -> nullable."""
     parser = JSONInferenceParser("test.json")
     model = parser._infer_model_from_json(
         [
@@ -201,10 +201,13 @@ def test_multi_sample_union_of_keys_and_nulls():
     fields = _fields(model)
     assert model.name == "UserItem"
     assert list(fields) == ["id", "website", "bio", "extra"]  # first-seen order
-    assert fields["id"].required is True
-    assert fields["website"].required is False  # null in one item
+    assert fields["id"].required is True and fields["id"].nullable is False
+    # Present in every item but null in one: required AND nullable
+    assert fields["website"].required is True
+    assert fields["website"].nullable is True
     assert fields["website"].type == FieldType.URL
     assert fields["bio"].required is False  # missing in some items
+    assert fields["bio"].nullable is False
     assert fields["extra"].required is False
 
 
@@ -256,3 +259,16 @@ def test_aliases_and_keywords():
     assert fields["is_active"].alias == "isActive"
     assert fields["class_"].alias == "class"
     assert fields["id"].alias is None
+
+
+def test_no_inferred_bounds():
+    """Observed values must not become constraints (they reject valid future data)."""
+    parser = JSONInferenceParser("test.json")
+    model = parser.analyze_multiple_samples([
+        {"id": 5, "price": 9.99, "name": "a", "tags": ["x"]},
+        {"id": 7, "price": 19.5, "name": "bb", "tags": []},
+    ])
+    for field in model.fields:
+        assert field.min_value is None and field.max_value is None, field.name
+        assert field.min_length is None and field.max_length is None, field.name
+        assert field.min_items is None and field.max_items is None, field.name

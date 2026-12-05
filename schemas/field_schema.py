@@ -90,7 +90,14 @@ class FieldSchema(BaseModel):
         ),
     )
     type: FieldType = Field(..., description="Field type")
-    required: bool = Field(True, description="Whether field is required")
+    required: bool = Field(True, description="Whether the key must be present")
+    nullable: bool = Field(
+        False,
+        description=(
+            "Whether the value may be null. Independent of `required`: a required "
+            "nullable field must be present but may be null."
+        ),
+    )
     description: str | None = Field(None, description="Field description")
     default: Any | None = Field(None, description="Default value")
     

@@ -500,7 +500,7 @@ class OpenAPIParser(BaseParser):
         Returns:
             Tuple of (ModelSchema, is_list)
         """
-        if schema.get("type") == "array" or "items" in schema:
+        if self._split_type(schema)[0] == "array" or "items" in schema:
             items = schema.get("items") or {}
             item_name = self._resolve_object_model(items, f"{fallback_name}Item")
             if item_name:
@@ -665,8 +665,10 @@ class OpenAPIParser(BaseParser):
         # Normalize field name
         field_name = self._normalize_field_name(name)
         
-        # Get type (schemas with properties but no explicit type are objects)
-        openapi_type = schema.get("type") or ("object" if "properties" in schema else "string")
+        # Get type (schemas with properties but no explicit type are objects).
+        # OpenAPI 3.1 may declare a list such as ["string", "null"].
+        declared_type, type_allows_null = self._split_type(schema)
+        openapi_type = declared_type or ("object" if "properties" in schema else "string")
         openapi_format = schema.get("format")
         
         # Map to FieldType
@@ -702,11 +704,14 @@ class OpenAPIParser(BaseParser):
         # Preserve the original property name so the model validates payloads
         field.alias = self._field_alias(name, field_name)
 
+        # Nullability: OpenAPI 3.0 `nullable: true` or 3.1 type list with "null"
+        field.nullable = bool(schema.get("nullable")) or type_allows_null
+
         nested_base = f"{parent_model}{self._normalize_model_name(name)}"
 
         if field_type == FieldType.ARRAY and "items" in schema:
             items_schema = schema["items"] or {}
-            items_type = items_schema.get("type") or (
+            items_type = self._split_type(items_schema)[0] or (
                 "object" if "properties" in items_schema else "string"
             )
             items_format = items_schema.get("format")
@@ -726,6 +731,21 @@ class OpenAPIParser(BaseParser):
         
         return field
     
+    @staticmethod
+    def _split_type(schema: dict[str, Any]) -> tuple[str | None, bool]:
+        """
+        Normalize the `type` keyword.
+
+        Returns:
+            Tuple of (primary type or None, whether "null" is allowed). Handles
+            OpenAPI 3.1 type lists such as ["integer", "null"].
+        """
+        declared = schema.get("type")
+        if isinstance(declared, list):
+            non_null = [t for t in declared if t != "null"]
+            return (non_null[0] if non_null else None), "null" in declared
+        return declared, False
+
     def _map_openapi_type(self, openapi_type: str, openapi_format: str | None = None) -> FieldType:
         """
         Map OpenAPI type and format to FieldType.

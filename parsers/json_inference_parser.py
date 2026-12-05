@@ -179,8 +179,9 @@ class JSONInferenceParser(BaseParser):
 
         Rules (applied per key, across all samples):
         - The field set is the union of keys, in first-seen order.
-        - A field is required only if it is present in every sample and is
-          never null; otherwise it becomes Optional[...] = None.
+        - A field is required when its key is present in every sample, and
+          nullable when any sample has null for it (both render as
+          Optional[...]; only optional fields get a None default).
         - The type comes from all non-null values (int + float -> float,
           incompatible types -> Any).
         - Nested objects / arrays of objects are inferred from all their
@@ -212,9 +213,8 @@ class JSONInferenceParser(BaseParser):
         fields: list[FieldSchema] = []
         for key, values in values_by_key.items():
             field = self._infer_field_from_values(key, values)
-            present_in_all = len(values) == len(dict_samples)
-            never_null = all(v is not None for v in values)
-            field.required = present_in_all and never_null
+            field.required = len(values) == len(dict_samples)
+            field.nullable = any(v is None for v in values)
             fields.append(field)
 
         count = len(dict_samples)
@@ -262,18 +262,14 @@ class JSONInferenceParser(BaseParser):
             example=non_null[0] if non_null else None,
         )
 
+        # NOTE: no numeric ranges, string lengths or array sizes are inferred.
+        # Bounds guessed from a handful of samples (e.g. "max seen + 1000") are
+        # not a contract: they reject valid future data. Observed statistics
+        # belong to the data profile (Phase 2 baseline), not to the schema.
+        # Bounds declared explicitly by a spec (OpenAPI) are still honored.
+
         if field_type == FieldType.STRING:
             self._apply_string_inference(field, non_null)
-
-        elif field_type == FieldType.INTEGER:
-            # Bounds derived from ALL observed values (still heuristic)
-            field.min_value = 0 if min(non_null) >= 0 else min(non_null) - 1000
-            field.max_value = max(non_null) + 1000
-
-        elif field_type == FieldType.FLOAT:
-            numbers = [float(v) for v in non_null]
-            field.min_value = 0.0 if min(numbers) >= 0 else min(numbers) - 1000.0
-            field.max_value = max(numbers) + 1000.0
 
         elif field_type == FieldType.ARRAY:
             items = [item for lst in non_null for item in lst]
@@ -285,9 +281,6 @@ class JSONInferenceParser(BaseParser):
                 field.nested_model = self._register_nested_model(
                     f"{field_name}_item", non_null_items
                 )
-            longest = max((len(lst) for lst in non_null), default=0)
-            field.min_items = 0
-            field.max_items = max(longest * 2, 100)
 
         elif field_type == FieldType.OBJECT:
             field.nested_model = self._register_nested_model(
@@ -298,7 +291,7 @@ class JSONInferenceParser(BaseParser):
 
     def _apply_string_inference(self, field: FieldSchema, values: list[str]) -> None:
         """
-        Detect a format shared by ALL string values and set length bounds.
+        Detect a format shared by ALL string values.
 
         A format type (email, url, uuid, date, datetime) is only assigned when
         every observed value matches the same pattern; otherwise the field
@@ -318,11 +311,6 @@ class JSONInferenceParser(BaseParser):
                     # as a `date` (date_from_datetime_inexact).
                     "iso_datetime": FieldType.DATETIME,
                 }[pattern_name]
-
-        if values:
-            if all(values):
-                field.min_length = 1
-            field.max_length = max(max(len(v) for v in values) * 2, 255)
 
     def _merge_types(self, values: list[Any]) -> FieldType:
         """

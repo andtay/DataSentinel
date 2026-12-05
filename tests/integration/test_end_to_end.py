@@ -214,3 +214,80 @@ def test_bundled_samples_validate_against_their_models(tmp_path, sample):
     script.write_text(VALIDATE_BUNDLED_SCRIPT, encoding="utf-8")
     result = _run([sys.executable, str(script), str(out), str(source)], cwd=tmp_path)
     assert result.returncode == 0, f"{result.stdout[-2000:]}\n{result.stderr[-4000:]}"
+
+
+# ---------------------------------------------------------------------------
+# GraphQL (offline): introspection fixture -> generate -> run the validator
+# against a mocked HTTP transport.
+# ---------------------------------------------------------------------------
+
+GRAPHQL_RUN_SCRIPT = r"""
+import asyncio, json, sys
+import httpx
+sys.path.insert(0, sys.argv[1])
+import models, validators
+
+captured = {}
+
+def handler(request):
+    captured["query"] = json.loads(request.content)["query"]
+    users = [
+        {"id": "1", "name": "Ada", "email": "ada@example.com", "age": 36,
+         "isActive": True, "createdAt": "2024-01-15T10:30:00Z"},
+        {"id": "2", "name": "Linus", "email": "linus@example.com", "age": None,
+         "isActive": False, "createdAt": "2024-02-20T14:45:00Z"},
+    ]
+    return httpx.Response(200, json={"data": {"users": users}})
+
+async def main():
+    async with validators.APIValidator(base_url="https://api.example.test") as v:
+        await v._client.aclose()
+        v._client = httpx.AsyncClient(
+            base_url="https://api.example.test", transport=httpx.MockTransport(handler)
+        )
+        result = await v.validate_users()
+    assert isinstance(result, list) and len(result) == 2, result
+    assert all(isinstance(u, models.User) for u in result)
+    assert result[0].is_active is True and result[1].age is None
+    # Real (camelCase) field names are requested in the selection set
+    assert "isActive" in captured["query"] and "is_active" not in captured["query"]
+    print("OK")
+
+asyncio.run(main())
+"""
+
+
+@pytest.mark.integration
+def test_graphql_list_operation_end_to_end(tmp_path):
+    """GraphQL list query: List[Model] validation, aliases in the selection set."""
+    import asyncio
+    import json
+    import shutil
+    from unittest.mock import AsyncMock, patch
+
+    from generators.models_generator import ModelsGenerator
+    from generators.validators_generator import ValidatorsGenerator
+    from parsers.graphql_parser import GraphQLParser
+
+    data = json.loads((FIXTURES / "mock_graphql_schema.json").read_text(encoding="utf-8"))
+    parser = GraphQLParser("https://api.example.test/graphql")
+    with patch.object(parser, "_execute_introspection",
+                      new=AsyncMock(return_value=data["data"]["__schema"])):
+        api = asyncio.run(parser.parse())
+
+    users = next(e for e in api.endpoints if e.operation_id == "users")
+    assert users.response_is_list and users.response_model.name == "User"
+
+    out = tmp_path / "gql"
+    ModelsGenerator(api, out).generate()
+    ValidatorsGenerator(api, out).generate()
+    for runtime_file in ("exceptions.py", "retry_handler.py"):
+        shutil.copy(REPO_ROOT / "templates" / "runtime" / runtime_file, out / runtime_file)
+
+    models_src = (out / "models.py").read_text(encoding="utf-8")
+    assert "users: Optional[List[User]]" in models_src  # was List[str] before A3
+
+    script = tmp_path / "run_gql.py"
+    script.write_text(GRAPHQL_RUN_SCRIPT, encoding="utf-8")
+    result = _run([sys.executable, str(script), str(out)], cwd=tmp_path)
+    assert result.returncode == 0, f"{result.stdout[-2000:]}\n{result.stderr[-4000:]}"

@@ -119,10 +119,11 @@ def test_validators_generator_imports(sample_api_schema, temp_output_dir):
     assert "from typing import" in content
     assert "import httpx" in content
     assert "from loguru import logger" in content
-    assert "from pydantic import ValidationError" in content
+    assert "from pydantic import TypeAdapter, ValidationError" in content
     assert "from models import User" in content
-    assert "from core.exceptions import" in content
-    assert "from core.retry_handler import with_retry" in content
+    # Generated code is self-contained (runtime copies, not DataSentinel's core/)
+    assert "from exceptions import" in content
+    assert "from retry_handler import with_retry" in content
 
 
 def test_validators_generator_api_validator_class(sample_api_schema, temp_output_dir):

@@ -189,8 +189,8 @@ class GraphQLParser(BaseParser):
         # Extract models (types)
         models = self.extract_models(self.schema_data)
         
-        # Deduplicate models
-        models = self._deduplicate_models(models)
+        # NOTE: no structural de-duplication. GraphQL types are explicitly named
+        # and dropping one would leave dangling nested_model references.
         
         # Create API schema
         api_schema = APISchema(
@@ -346,6 +346,9 @@ class GraphQLParser(BaseParser):
         # Extract return type as response model
         return_type = field.get("type", {})
         response_model = self._type_to_model(return_type, f"{name}Response")
+        # e.g. charactersByIds: [Character] -> list response of Character
+        outer = return_type.get("ofType", {}) if return_type.get("kind") == "NON_NULL" else return_type
+        response_is_list = outer.get("kind") == "LIST"
         
         # Determine HTTP method (queries are GET-like, mutations are POST-like)
         method = "GET" if operation_type == "query" else "POST"
@@ -358,6 +361,7 @@ class GraphQLParser(BaseParser):
             operation_id=name,
             request_model=None,  # GraphQL uses parameters, not request body
             response_model=response_model,
+            response_is_list=response_is_list,
             parameters=parameters,
             auth_required=True,  # Assume auth required
             tags=[operation_type],
@@ -479,17 +483,21 @@ class GraphQLParser(BaseParser):
         deprecated = field.get("isDeprecated", False)
         field_type = field.get("type", {})
         
-        # Determine if required
-        required = field_type.get("kind") == "NON_NULL"
+        # NON_NULL means "never null", not "always present"
+        non_null = field_type.get("kind") == "NON_NULL"
         
         # Get actual type
         actual_type = field_type
-        if required:
+        if non_null:
             actual_type = field_type.get("ofType", {})
         
         # Create field schema
         field_schema = self._graphql_type_to_field(name, actual_type)
-        field_schema.required = required
+        # Output fields are only present when the selection set asks for them,
+        # so presence cannot be required by the model. Non-nullability is kept
+        # as contract metadata (nullable=False) for the Phase 2 auditor.
+        field_schema.required = False
+        field_schema.nullable = not non_null
         field_schema.description = description
         field_schema.deprecated = deprecated
         
@@ -521,6 +529,9 @@ class GraphQLParser(BaseParser):
         # Create field schema
         field_schema = self._graphql_type_to_field(name, actual_type)
         field_schema.required = required
+        # Nullable unless wrapped in NON_NULL. Nullable fields stay optional
+        # with a None default because a selection set may omit them.
+        field_schema.nullable = not required
         field_schema.description = description
         field_schema.default = default_value
         
@@ -555,8 +566,18 @@ class GraphQLParser(BaseParser):
         
         # Handle LIST type
         if kind == "LIST":
-            item_type_def = gql_type.get("ofType", {})
-            item_type = self._map_graphql_type(item_type_def.get("name", "String"))
+            # Items are often wrapped, e.g. [Character!] = LIST(NON_NULL(OBJECT)).
+            # Unwrap to the named type; reading ofType.name directly returned
+            # None for wrapped items and silently produced List[str].
+            item_type_def = self._unwrap_type(gql_type.get("ofType") or {})
+            item_kind = item_type_def.get("kind", "")
+            item_name = item_type_def.get("name") or "String"
+            if item_kind in ("OBJECT", "INPUT_OBJECT", "INTERFACE", "UNION"):
+                item_type = FieldType.OBJECT
+                item_model = self._normalize_model_name(item_name)
+            else:
+                item_type = self._map_graphql_type(item_name)
+                item_model = None
             
             return FieldSchema(
                 name=field_name,
@@ -575,7 +596,7 @@ class GraphQLParser(BaseParser):
                 min_items=None,
                 max_items=None,
                 unique_items=False,
-                nested_model=None,
+                nested_model=item_model,
                 additional_properties=False,
                 example=None,
                 deprecated=False,

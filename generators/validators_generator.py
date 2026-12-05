@@ -177,44 +177,38 @@ class ValidatorsGenerator:
         depth: int = 2,
         visited: Optional[set[str]] = None,
     ) -> str:
-        if depth <= 0 or model_name not in self.api_schema.models:
-            return ""
-        if visited is None:
-            visited = set()
-        if model_name in visited:
-            return ""
-        visited = visited | {model_name}
+        """
+        Build a valid GraphQL selection set for a model.
+
+        Scalars (and scalar lists) are always selected. Object fields, and lists
+        of objects, are expanded up to ``depth`` levels and skipped beyond it or
+        on cycles. That is safe because GraphQL output fields are optional in
+        the generated models (presence depends on the selection).
+
+        Returns:
+            Selection body (without braces); "__typename" if nothing selectable
+        """
+        if model_name not in self.api_schema.models:
+            return "__typename"
+        visited = (visited or set()) | {model_name}
 
         model = self.api_schema.models[model_name]
         parts: List[str] = []
         for field in model.fields:
-            if field.type == FieldType.OBJECT and field.nested_model:
-                nested = self._build_graphql_selection(
-                    field.nested_model, depth - 1, visited
-                )
-                parts.append(
-                    f"{field.alias or field.name} {{ {nested} }}"
-                    if nested
-                    else f"{field.alias or field.name} {{ id }}"
-                )
-            elif field.type == FieldType.ARRAY:
-                if field.nested_model:
-                    nested = self._build_graphql_selection(
-                        field.nested_model, depth - 1, visited
-                    )
-                    parts.append(
-                        f"{field.alias or field.name} {{ {nested} }}"
-                        if nested
-                        else f"{field.alias or field.name} {{ id }}"
-                    )
-                else:
-                    # Object lists are sometimes modeled as scalar arrays
-                    parts.append(f"{field.alias or field.name} {{ id }}")
-            elif field.name in ("residents", "characters") and field.type == FieldType.ARRAY:
+            key = field.alias or field.name
+            is_object = (
+                field.type == FieldType.OBJECT
+                or (field.type == FieldType.ARRAY and field.item_type == FieldType.OBJECT)
+            )
+            if not is_object:
+                parts.append(key)
                 continue
-            else:
-                parts.append(field.alias or field.name)
-        return " ".join(parts)
+            target = field.nested_model
+            if depth <= 1 or not target or target in visited:
+                continue  # beyond depth / cycle / unknown type: not selected
+            nested = self._build_graphql_selection(target, depth - 1, visited)
+            parts.append(f"{key} {{ {nested} }}")
+        return " ".join(parts) or "__typename"
 
     def _build_graphql_operations(self) -> List[Dict[str, Any]]:
         operations: List[Dict[str, Any]] = []
@@ -227,10 +221,8 @@ class ValidatorsGenerator:
             selection = (
                 self._build_graphql_selection(response_model)
                 if response_model != "Any"
-                else "id"
+                else ""
             )
-            if not selection:
-                selection = "id"
 
             parameters = []
             for param in endpoint.parameters:
@@ -250,6 +242,8 @@ class ValidatorsGenerator:
                     "operation_type": operation_type,
                     "selection": selection,
                     "response_model": response_model,
+                    "response_annotation": self._get_response_annotation(endpoint),
+                    "is_list": endpoint.response_is_list,
                     "parameters": parameters,
                 }
             )

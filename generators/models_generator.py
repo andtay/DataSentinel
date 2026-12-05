@@ -166,7 +166,9 @@ class ModelsGenerator:
             base_type = type_map.get(field.type, "Any")
         
         # Make optional if not required
-        if not field.required:
+        # Optional[...] when the key may be missing (default None, see template)
+        # or the value may be null (required + nullable => no default)
+        if not field.required or field.nullable:
             return f"Optional[{base_type}]"
         
         return base_type
