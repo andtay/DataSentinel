@@ -6,6 +6,8 @@ LLM context) consume. They never contain raw payloads: only counts, field
 paths, error types and record indexes.
 """
 
+from enum import Enum
+
 from pydantic import BaseModel, Field
 
 
@@ -54,3 +56,67 @@ class ValidationSummary(BaseModel):
     def is_valid(self) -> bool:
         """True when every record satisfies the contract."""
         return self.invalid_records == 0
+
+
+class DriftKind(str, Enum):
+    """Kinds of discrepancy detected from the batch profile."""
+
+    NEW_FIELD = "new_field"                    # key not in the contract
+    MISSING_FIELD = "missing_field"            # contract key absent from the whole batch
+    TYPE_CHANGE = "type_change"                # values of an incompatible JSON type
+    NULLABILITY_CHANGE = "nullability_change"  # nulls in a non-nullable field
+    FORMAT_CHANGE = "format_change"            # e.g. email/uuid/datetime format broken
+    ENUM_NEW_VALUE = "enum_new_value"          # value outside the declared enum
+    DISTRIBUTION_SHIFT = "distribution_shift"  # vs the baseline profile
+    VOLUME_CHANGE = "volume_change"            # record count vs the baseline
+
+
+class FieldDrift(BaseModel):
+    """One discrepancy on one field path."""
+
+    path: str
+    kind: DriftKind
+    metric: str | None = Field(None, description="For distribution shifts: which statistic")
+    expected: str | None = Field(None, description="Compact description of the contract/baseline")
+    observed: str | None = Field(None, description="Compact description of the batch")
+    affected_ratio: float | None = Field(
+        None, ge=0, le=1, description="Share of containers affected, when measurable"
+    )
+    magnitude: float | None = Field(
+        None, ge=0, description="Size of a shift (metric-specific scale)"
+    )
+    sample_values: list[str] = Field(
+        default_factory=list, max_length=5, description="Redacted examples"
+    )
+
+
+class DriftThresholds(BaseModel):
+    """Tunable thresholds for drift detection against a baseline."""
+
+    min_observations: int = Field(20, ge=1, description="Skip distribution tests below this")
+    null_rate_delta: float = Field(0.10, ge=0, le=1)
+    presence_delta: float = Field(0.30, ge=0, le=1)
+    median_shift_iqr: float = Field(1.0, ge=0, description="Median shift in baseline IQRs")
+    category_tvd: float = Field(0.20, ge=0, le=1, description="Total variation distance")
+    volume_low: float = Field(0.5, gt=0, description="rows / baseline_rows lower bound")
+    volume_high: float = Field(2.0, gt=0, description="rows / baseline_rows upper bound")
+
+
+class DriftReport(BaseModel):
+    """Everything later layers (graph, LLM context) need to know about a batch."""
+
+    contract_name: str | None = None
+    contract_version: int | None = None
+    record_model: str
+    validation: ValidationSummary
+    field_drifts: list[FieldDrift] = Field(default_factory=list)
+    rows: int = Field(..., ge=0)
+    baseline_rows: int | None = Field(None, description="None when no baseline exists")
+
+    def is_clean(self) -> bool:
+        """True when nothing needs diagnosis (fast path: no LLM call)."""
+        return self.validation.is_valid and not self.field_drifts
+
+    def drifts_of(self, kind: DriftKind) -> list[FieldDrift]:
+        """Drifts of one kind, in report order."""
+        return [d for d in self.field_drifts if d.kind == kind]

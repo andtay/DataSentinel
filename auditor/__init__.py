@@ -5,9 +5,20 @@ This package must not import LangChain or LangGraph: everything here is exact,
 reproducible and testable without network or LLM access.
 """
 
+from auditor.audit import audit_batch, audit_records
 from auditor.contracts import ContractStore, resolve_record_model
+from auditor.drift import detect_drift
 from auditor.loaders import load_records
-from auditor.models import ErrorGroup, ValidationSummary
+from auditor.models import (
+    DriftKind,
+    DriftReport,
+    DriftThresholds,
+    ErrorGroup,
+    FieldDrift,
+    ValidationSummary,
+)
+from auditor.profiling import BatchProfile, FieldProfile, profile_records
+from auditor.redaction import redact
 from auditor.runtime_models import ContractModels, load_contract_models
 from auditor.validation import (
     error_path,
@@ -17,7 +28,18 @@ from auditor.validation import (
 )
 
 __all__ = [
+    "BatchProfile",
     "ContractModels",
+    "DriftKind",
+    "DriftReport",
+    "DriftThresholds",
+    "FieldDrift",
+    "FieldProfile",
+    "audit_batch",
+    "audit_records",
+    "detect_drift",
+    "profile_records",
+    "redact",
     "ContractStore",
     "ErrorGroup",
     "ValidationSummary",

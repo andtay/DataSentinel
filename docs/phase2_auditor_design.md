@@ -619,7 +619,12 @@ Cada paso es un PR pequeño, que se puede probar por separado y que no rompe `au
    - `auditor/models.py` contiene por ahora solo `ValidationSummary` y `ErrorGroup`. Los modelos de drift, parches y verificación de la sección 4 llegarán con los pasos 2 y 4.
    - `loaders.py` usa solo la biblioteca estándar (JSON, JSONL y CSV). pandas y DuckDB se incorporan en el paso 2, para el perfilado.
    - Los nuevos campos (claves que no están en el contrato) no son errores de validación: los detectará el drift del paso 2.
-2. `profiling.py` (DuckDB), `drift.py` (reutilizando `_infer_model_from_samples`) y `redaction.py`.
+2. ✅ **Hecho:** `profiling.py`, `drift.py`, `redaction.py` y `audit.py` (`audit_batch` / `audit_records`), más la línea base en `ContractStore` (`save_baseline` / `load_baseline`). Diferencias con el diseño original:
+   - **Perfilado en Python puro, sin DuckDB ni pandas.** Los lotes ya están en memoria como JSON anidado, y DuckDB obligaría a aplanarlos primero. Puede añadirse más adelante para CSV o Parquet grandes, detrás de la misma interfaz `profile_records`.
+   - **El drift se calcula sobre el perfil**, que ya contiene la estructura observada. De la inferencia JSON se reutiliza la detección de formatos (`detect_string_pattern`); `_infer_model_from_samples` queda para proponer el tipo de los campos nuevos en el paso 4.
+   - **No hay `RANGE_VIOLATION` en el drift:** la validación ya da el recuento exacto (`greater_than_equal`, etc.).
+   - **Dos medidas para reducir ruido:** los IDs secuenciales no generan "desplazamiento de mediana", y los strings coercibles (típicos de CSV) no cuentan como cambio de tipo.
+   - **Los perfiles solo guardan valores redactados**, así que `baseline.json` se puede versionar sin datos personales.
 3. `rules.py`, con reglas declarativas en YAML y SQL en DuckDB.
 4. `patching.py` y `sandbox.py`: verificación determinista completa.
 5. `graph/` con un `FakeDiagnoser`: todos los caminos, `interrupt` y reanudación.

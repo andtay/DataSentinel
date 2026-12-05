@@ -11,9 +11,13 @@ import json
 import re
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from core.exceptions import AuditError
 from schemas import APISchema
+
+if TYPE_CHECKING:
+    from auditor.profiling import BatchProfile
 
 # Envelope format version, bumped if the on-disk layout ever changes
 CONTRACT_FORMAT_VERSION = 1
@@ -127,6 +131,39 @@ class ContractStore:
         except FileExistsError:
             raise AuditError(f"Contract '{name}' v{version} already exists")
         return version
+
+    # -------------------------------------------------------------- baseline
+
+    def save_baseline(self, name: str, profile: "BatchProfile", contract_version: int) -> Path:
+        """
+        Store the profile of the last ACCEPTED batch (overwrites the previous one).
+
+        Unlike contract versions, the baseline is a moving reference. Profiles
+        hold redacted values only (see auditor.redaction).
+        """
+        directory = self._contract_dir(name)
+        directory.mkdir(parents=True, exist_ok=True)
+        path = directory / "baseline.json"
+        envelope = {
+            "contract_version": contract_version,
+            "saved_at": datetime.now(timezone.utc).isoformat(),
+            "profile": profile.model_dump(mode="json"),
+        }
+        path.write_text(json.dumps(envelope, indent=2, ensure_ascii=False), encoding="utf-8")
+        return path
+
+    def load_baseline(self, name: str) -> "BatchProfile | None":
+        """Return the baseline profile, or None when none has been saved."""
+        from auditor.profiling import BatchProfile  # local import: avoid a cycle
+
+        path = self._contract_dir(name) / "baseline.json"
+        if not path.is_file():
+            return None
+        try:
+            envelope = json.loads(path.read_text(encoding="utf-8"))
+            return BatchProfile.model_validate(envelope["profile"])
+        except (ValueError, KeyError) as e:
+            raise AuditError(f"Corrupt baseline file {path}: {e}")
 
     # --------------------------------------------------------------- helpers
 

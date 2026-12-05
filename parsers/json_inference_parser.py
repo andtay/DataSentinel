@@ -24,6 +24,32 @@ from schemas import (
 )
 
 
+# String formats recognized during inference and profiling, checked in order.
+# Shared with auditor/profiling.py so both use the same definition of a format.
+STRING_PATTERNS: dict[str, str] = {
+    "email": r"^[\w\.-]+@[\w\.-]+\.\w+$",
+    "url": r"^https?://[^\s]+$",
+    "uuid": r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+    "iso_date": r"^\d{4}-\d{2}-\d{2}$",
+    "iso_datetime": r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}",
+}
+_COMPILED_PATTERNS = {
+    name: re.compile(pattern, re.IGNORECASE) for name, pattern in STRING_PATTERNS.items()
+}
+
+
+def detect_string_pattern(value: str) -> tuple[str, str] | None:
+    """
+    Return (pattern_name, regex) for the first format the string matches.
+
+    Values are intentionally not logged: they may contain personal data.
+    """
+    for name, compiled in _COMPILED_PATTERNS.items():
+        if compiled.match(value):
+            return name, STRING_PATTERNS[name]
+    return None
+
+
 class JSONInferenceParser(BaseParser):
     """
     Type inference engine for raw JSON data.
@@ -401,28 +427,15 @@ class JSONInferenceParser(BaseParser):
     def _detect_string_pattern(self, value: str) -> tuple[str, str] | None:
         """
         Detect common patterns in string values.
-        
+
         Args:
             value: String value to analyze
-            
+
         Returns:
             Tuple of (pattern_name, regex_pattern) if detected, None otherwise
         """
-        patterns = {
-            'email': r'^[\w\.-]+@[\w\.-]+\.\w+$',
-            'url': r'^https?://[^\s]+$',
-            'uuid': r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',
-            'iso_date': r'^\d{4}-\d{2}-\d{2}$',
-            'iso_datetime': r'^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}',
-        }
-        
-        for pattern_name, pattern in patterns.items():
-            if re.match(pattern, value, re.IGNORECASE):
-                logger.debug(f"Detected {pattern_name} pattern in value: {value[:50]}")
-                return (pattern_name, pattern)
-        
-        return None
-    
+        return detect_string_pattern(value)
+
     def extract_endpoints(self, spec: Any) -> list[Endpoint]:
         """
         Extract endpoints from JSON data.
