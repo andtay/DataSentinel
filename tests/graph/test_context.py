@@ -29,7 +29,7 @@ def test_context_sections_rules_and_enums(store):
     report = report.model_copy(update={"contract_name": "orders", "contract_version": 1})
     text = render_context(report, api, rules)
 
-    assert text.startswith("# Contract orders v1 — record model InferredModelItem")
+    assert text.startswith("# Contract orders v1 - record model InferredModelItem")
     assert "Batch: 30 rows (no baseline)" in text
     assert "- status: string (required, enum=['paid', 'pending'])" in text
     assert "## Validation: 1/30 records invalid" in text

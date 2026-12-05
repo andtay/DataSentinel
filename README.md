@@ -2,7 +2,7 @@
 
 [![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-536%20passed-brightgreen.svg)](#-testing)
+[![Tests](https://img.shields.io/badge/tests-583%20passed-brightgreen.svg)](#-testing)
 [![Coverage](https://img.shields.io/badge/coverage-90%25-brightgreen.svg)](#-testing)
 
 **DataSentinel turns API specifications and data samples into executable data contracts, then audits
@@ -47,8 +47,8 @@ never to apply them.
 | Auth for fetching specs: `api-key`, `bearer` | ✅ Works · `oauth2`/`basic` not wired yet |
 | Auditor: versioned contracts, batch validation, profiling, drift, redaction | ✅ Works (Python API) |
 | Auditor: business rules, contract patches, sandbox verification | ✅ Works (Python API) |
-| Auditor: LangGraph workflow with human-in-the-loop | ✅ Works with your own `Diagnoser` |
-| Auditor: LLM diagnoser (LangChain + Claude) | 🚧 Next step |
+| Auditor: LangGraph workflow with human-in-the-loop | ✅ Works |
+| Auditor: LLM diagnoser (LangChain + Claude) + 30-case evaluation set | ✅ Implemented · live evaluation pending |
 | Auditor: CLI and durable (SQLite) checkpoints | 🚧 Planned |
 
 ---
@@ -215,7 +215,7 @@ from graph import AuditDeps, build_graph, resume_audit, start_audit
 
 
 class MyDiagnoser:
-    """Any object with diagnose(request) -> Diagnosis (the LLM version is step 6)."""
+    """Any object with diagnose(request) -> Diagnosis (or use AnthropicDiagnoser below)."""
 
     def diagnose(self, request: DiagnosisRequest) -> Diagnosis:
         # request.context is a compact, redacted summary of the drift report
@@ -240,11 +240,30 @@ if state["pending_review"]:     # verified proposal waiting for a human
     print(final["status"], final["new_contract_version"])   # applied 2
 ```
 
+To let Claude diagnose instead (needs `ant auth login` or `ANTHROPIC_API_KEY`):
+
+```python
+from agent.anthropic_diagnoser import AnthropicDiagnoser
+
+graph = build_graph(AuditDeps(store=ContractStore("contracts"),
+                              diagnoser=AnthropicDiagnoser()))  # claude-opus-5-5, effort=medium
+```
+
+Measure the diagnoser on the labelled cases before relying on it:
+
+```bash
+python -m agent.evals.run                      # offline self-check of the harness (free)
+python -m agent.evals.run --show benign_volume_up   # inspect what the model sees
+python -m agent.evals.run --live --effort medium --out results.json   # 30 API calls (costs money)
+```
+
 How the workflow behaves:
 
 - **Retries:** bounded by `max_retries`. Each new attempt receives the reason the previous one failed
   verification.
-- **Only two writers:** `accept_batch` and `apply_contract` are the only nodes that write to the store.
+- **No proposal:** benign drift on a valid batch (e.g. only volume changed) is *acknowledged*: the batch
+  becomes the new baseline. A breaking change without a proposal escalates straight to a human.
+- **Few writers:** only `accept_batch`, `acknowledge` and `apply_contract` write to the store.
 - **Conflicts:** applying re-checks the contract version, so a change published by someone else in
   the meantime is never overwritten.
 
@@ -265,7 +284,7 @@ DataSentinel/
 ├── templates/            # Jinja2 templates + runtime files copied into generated projects
 ├── auditor/              # Deterministic auditor: contracts, loaders, validation, profiling,
 │                         #   drift, redaction, rules, patching, sandbox (no LLM imports)
-├── agent/                # Diagnosis schema, Diagnoser protocol, LLM context renderer
+├── agent/                # Diagnosis schema, LLM context, Claude diagnoser, evaluation set
 ├── graph/                # LangGraph state, routing, nodes and builder
 ├── tests/                # Unit, integration, end-to-end, auditor and graph tests
 ├── examples/             # Sample specs and JSON payloads
@@ -277,16 +296,18 @@ DataSentinel/
 ## 🧪 Testing
 
 ```bash
-pytest                                   # 536 passed, 11 skipped; coverage gate 90%
+pytest                                   # 583 passed, 12 skipped; coverage gate 90%
 pytest tests/integration/test_end_to_end.py   # parse -> generate -> run generated suites
-pytest tests/auditor tests/graph         # auditor and LangGraph workflow (no network, no LLM)
+pytest tests/auditor tests/graph tests/agent   # auditor, workflow and diagnoser (no network)
+DATASENTINEL_LIVE_LLM=1 pytest -m llm    # opt-in: one real Claude call
 ```
 
 The end-to-end tests run the generated test suites and validate every bundled sample against the
 models generated from it.
 
-The 11 skipped tests are legacy GraphQL integration tests. They mock an HTTP client the parser no
-longer uses, and GraphQL is covered instead by an offline end-to-end test.
+Of the 12 skipped tests, 11 are legacy GraphQL integration tests: they mock an HTTP client the parser
+no longer uses, and GraphQL is covered instead by an offline end-to-end test. The 12th is the opt-in
+live LLM test.
 
 ---
 
@@ -309,10 +330,9 @@ longer uses, and GraphQL is covered instead by an offline end-to-end test.
 
 **Next (auditor roadmap):**
 
-1. **LLM diagnoser.**
-   - LangChain `ChatAnthropic` with `with_structured_output(Diagnosis, method="json_schema")`.
-   - A small labelled evaluation set (around 30 drift reports) to measure classification accuracy
-     before changing the model, effort or prompt.
+1. **Live evaluation of the LLM diagnoser.**
+   - Run `python -m agent.evals.run --live` and record accuracy and unsafe rate as the baseline.
+   - Tune the prompt or the effort only against that measurement.
 2. **Auditor CLI.**
    - `python -m graph.cli audit | status | resume | init`.
    - Durable SQLite checkpoints, so a review can be resumed days later.

@@ -21,16 +21,24 @@ def test_after_profile():
 
 
 def test_after_diagnosis():
-    base = {"attempts": 1, "max_retries": 2}
-    assert routing.after_diagnosis({**base, "diagnosis": None}) == "retry"
-    assert routing.after_diagnosis({**base, "attempts": 3, "diagnosis": None}) == "escalate"
+    invalid = {"attempts": 1, "max_retries": 2, "drift_report": report(False)}
+    valid = {**invalid, "drift_report": report(True)}
     noisy = {"classification": "noisy_data"}
     benign = {"classification": "benign_drift"}
-    assert routing.after_diagnosis({**base, "diagnosis": noisy, "proposal": None}) == "quarantine"
-    assert routing.after_diagnosis({**base, "diagnosis": noisy, "proposal": {"ops": []}}) == "verify"
-    assert routing.after_diagnosis({**base, "diagnosis": benign, "proposal": {"ops": []}}) == "verify"
-    assert routing.after_diagnosis({**base, "diagnosis": benign, "proposal": None}) == "retry"
-    assert routing.after_diagnosis({**base, "attempts": 3, "diagnosis": benign}) == "escalate"
+    breaking = {"classification": "breaking_change"}
+
+    # Unusable diagnosis: retry while attempts remain
+    assert routing.after_diagnosis({**invalid, "diagnosis": None}) == "retry"
+    assert routing.after_diagnosis({**invalid, "attempts": 3, "diagnosis": None}) == "escalate"
+    # Any proposal is verified
+    for diagnosis in (noisy, benign, breaking):
+        assert routing.after_diagnosis({**invalid, "diagnosis": diagnosis, "proposal": {"ops": []}}) == "verify"
+    # No proposal
+    assert routing.after_diagnosis({**invalid, "diagnosis": noisy, "proposal": None}) == "quarantine"
+    assert routing.after_diagnosis({**invalid, "diagnosis": breaking, "proposal": None}) == "escalate"
+    assert routing.after_diagnosis({**valid, "diagnosis": benign, "proposal": None}) == "acknowledge"
+    assert routing.after_diagnosis({**invalid, "diagnosis": benign, "proposal": None}) == "retry"
+    assert routing.after_diagnosis({**invalid, "attempts": 3, "diagnosis": benign}) == "escalate"
 
 
 def test_retry_or_escalate():

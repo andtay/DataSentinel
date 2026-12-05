@@ -14,6 +14,7 @@ from typing import Annotated, Any, Literal, TypedDict
 Status = Literal[
     "running",            # audit in progress
     "clean",              # batch satisfies the contract (no LLM call)
+    "acknowledged",       # benign drift needing no contract change; new baseline
     "quarantined",        # noisy data without a contract change
     "awaiting_approval",  # verified proposal waiting for a human
     "approved",

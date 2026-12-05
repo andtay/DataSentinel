@@ -39,6 +39,8 @@ MAX_EXAMPLES_PER_TYPE = 3
 ID_LIKE_UNIQUENESS = 0.95
 # ...and whose values are dense: (max - min + 1) <= ratio * count
 ID_LIKE_MAX_SPAN_RATIO = 3
+# A field is categorical when values repeat: distinct <= ratio * non-null values
+CATEGORICAL_MAX_DISTINCT_RATIO = 0.5
 
 
 def json_type(value: Any) -> str:
@@ -127,6 +129,19 @@ class FieldProfile(BaseModel):
     @property
     def non_null_count(self) -> int:
         return self.present_count - self.null_count
+
+    @property
+    def is_categorical(self) -> bool:
+        """
+        True when values repeat enough to compare category mixes.
+
+        Low cardinality alone is not enough: 37 distinct timestamps in 60
+        records fit under CATEGORY_MAX_DISTINCT but are not categories, and
+        comparing two such samples always looks like a huge shift.
+        """
+        return self.top_values is not None and self.non_null_count > 0 and (
+            self.distinct_count <= CATEGORICAL_MAX_DISTINCT_RATIO * self.non_null_count
+        )
 
     @property
     def is_id_like(self) -> bool:

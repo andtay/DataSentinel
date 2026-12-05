@@ -649,7 +649,13 @@ Cada paso es un PR pequeño, que se puede probar por separado y que no rompe `au
    - **El reintento recibe como contexto** el `failure_summary` de la verificación o el error del intento anterior.
    - **Un `breaking_change` sube como mínimo a severidad `high`.**
    - **Solo dos nodos escriben en el almacén:** `accept_batch` y `apply_contract`.
-6. `agent/`: `AnthropicDiagnoser` con `with_structured_output(method="json_schema")` y el conjunto de evaluación.
+6. ✅ **Hecho (falta la evaluación en vivo):** `agent/anthropic_diagnoser.py` (`claude-opus-5-5`, `effort=medium`, *fallbacks* del servidor), `agent/prompts.py`, `agent/llm_schema.py` y `agent/evals/` (30 casos etiquetados más el ejecutor). Diferencias con el diseño original:
+   - **Esquema específico para el LLM (`DiagnosisOutput`):** las salidas estructuradas de Claude exigen objetos cerrados, y el `transform_schema` del SDK convierte `rule: dict[str, Any]` en un objeto **vacío**. Por eso la regla viaja como `rule_json` (texto) y `to_diagnosis` la valida contra `Diagnosis`.
+   - **Petición verificada sin red:** `effort` en `output_config`, *thinking* adaptativo, `fallbacks: "default"` con la beta `server-side-fallback-2026-07-01` y sin `temperature`.
+   - **Cambio de enrutado:** un `benign_drift` sin operaciones sobre un lote válido va al nodo nuevo `acknowledge`, que guarda la línea base sin cambiar el contrato. Un `breaking_change` sin operaciones escala directamente, sin gastar reintentos.
+   - **Corrección del drift del paso 2:** solo se comparan mezclas de categorías en campos realmente categóricos, con valores repetidos (distintos ≤ 50% de las observaciones). Las marcas de tiempo daban falsos positivos en todos los lotes.
+   - **Evaluación** (`python -m agent.evals.run`): sin `--live` hace una autocomprobación sin coste. Métricas: `accuracy`, `unsafe_rate` (clasificar como benigno un caso ruidoso o rompedor), `error_rate` y `verified_rate`. El sandbox comprueba que un parche sea **seguro**, no que sea **relevante**; la relevancia la juzga el revisor.
+   - **La evaluación con `--live` todavía no se ha ejecutado:** necesita credenciales y tiene coste.
 7. `graph/cli.py`, documentación y extra `audit` en `pyproject.toml`.
 
 ---

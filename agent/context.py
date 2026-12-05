@@ -48,7 +48,7 @@ def render_context(
     add = lines.append
 
     add(f"# Contract {report.contract_name or '?'} v{report.contract_version or '?'}"
-        f" — record model {report.record_model}")
+        f" - record model {report.record_model}")
     baseline = f"baseline {report.baseline_rows} rows" if report.baseline_rows is not None else "no baseline"
     add(f"Batch: {report.rows} rows ({baseline})")
 

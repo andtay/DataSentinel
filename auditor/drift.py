@@ -289,7 +289,8 @@ def _shift_checks(path: str, cur: FieldProfile, base: FieldProfile, t: DriftThre
                 magnitude=round(shift, 4),
             )
 
-    if cur.top_values is not None and base.top_values is not None and enough_values:
+    # Only genuinely categorical fields (repeated values) in both profiles
+    if cur.is_categorical and base.is_categorical and enough_values:
         cur_total = sum(vc.count for vc in cur.top_values) or 1
         base_total = sum(vc.count for vc in base.top_values) or 1
         cur_p = {vc.value: vc.count / cur_total for vc in cur.top_values}

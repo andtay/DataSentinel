@@ -1,6 +1,6 @@
 """
-Agentic layer of the DataSentinel auditor: the only package that will talk to
-an LLM (step 6). Modules here must import LangChain lazily so the
+Agentic layer of the DataSentinel auditor: the only package that talks to
+an LLM (anthropic_diagnoser.py). Modules here import LangChain lazily so the
 deterministic core keeps working without the optional dependencies.
 """
 

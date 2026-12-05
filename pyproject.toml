@@ -46,6 +46,10 @@ dependencies = [
 audit = [
     "langgraph>=1.2,<2",
 ]
+# LLM diagnoser (agent/anthropic_diagnoser.py)
+llm = [
+    "langchain-anthropic>=1.0,<2",
+]
 dev = [
     "pytest>=7.4.0",
     "pytest-asyncio>=0.21.0",
@@ -89,7 +93,8 @@ addopts = [
 markers = [
     "slow: marks tests as slow (deselect with '-m \"not slow\"')",
     "integration: marks tests as integration tests",
-    "unit: marks tests as unit tests"
+    "unit: marks tests as unit tests",
+    "llm: calls a real LLM API (opt-in: DATASENTINEL_LIVE_LLM=1, needs credentials, costs money)"
 ]
 asyncio_mode = "auto"
 

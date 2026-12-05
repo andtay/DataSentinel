@@ -2,7 +2,7 @@
 Graph nodes: thin wrappers over the deterministic auditor and the diagnoser.
 
 Only ``diagnose_and_propose`` calls the (possibly LLM-backed) diagnoser.
-Only ``accept_batch`` and ``apply_contract`` write to the contract store.
+Only ``accept_batch``, ``acknowledge`` and ``apply_contract`` write to the store.
 """
 
 from dataclasses import dataclass
@@ -205,8 +205,18 @@ def make_nodes(deps: AuditDeps) -> dict[str, Callable[[SentinelAuditState], dict
             "history": [{"attempt": state["attempts"], "diagnosis": state["diagnosis"]}],
         }
 
+    def acknowledge(state: SentinelAuditState) -> dict[str, Any]:
+        """Benign drift with a valid batch (e.g. volume/distribution): accept as baseline."""
+        deps.store.save_baseline(
+            state["contract_name"], profile_records(_records(state)), state["contract_version"]
+        )
+        return {
+            "status": "acknowledged",
+            "history": [{"attempt": state["attempts"], "diagnosis": state["diagnosis"]}],
+        }
+
     def escalate(state: SentinelAuditState) -> dict[str, Any]:
-        """Retries exhausted: leave the decision to a human, change nothing."""
+        """Retries exhausted or unpatchable breaking change: alert a human, change nothing."""
         return {"status": "escalated"}
 
     return {
@@ -218,5 +228,6 @@ def make_nodes(deps: AuditDeps) -> dict[str, Callable[[SentinelAuditState], dict
         "human_review": human_review,
         "apply_contract": apply_contract,
         "quarantine_report": quarantine_report,
+        "acknowledge": acknowledge,
         "escalate": escalate,
     }

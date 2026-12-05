@@ -125,3 +125,30 @@ def test_apply_conflict_escalates(make_graph, store, drifted_batch):
     assert final["status"] == "escalated"
     assert "apply conflict" in final["errors"][-1]
     assert store.versions("orders") == [1, 2]  # nothing written on top
+
+
+def test_benign_without_ops_on_valid_batch_is_acknowledged(make_graph, store, tmp_path):
+    import json
+
+    from auditor import profile_records
+    from tests.graph.conftest import make_orders
+
+    # Same shape, 3x volume: drift (volume_change) but nothing invalid
+    batch = tmp_path / "big.json"
+    batch.write_text(json.dumps(make_orders(120, start=41, seed=4)), encoding="utf-8")
+    store.save_baseline("orders", profile_records(make_orders(40)), 1)
+
+    graph, diagnoser = make_graph(diagnosis(ops=()))
+    state = start_audit(graph, "orders", batch)
+    assert state["status"] == "acknowledged"
+    assert len(diagnoser.requests) == 1
+    assert store.load_baseline("orders").record_count == 120  # new baseline
+    assert store.versions("orders") == [1]
+
+
+def test_breaking_change_without_ops_escalates_immediately(make_graph, store, drifted_batch):
+    graph, diagnoser = make_graph(diagnosis("breaking_change", ops=()))
+    state = start_audit(graph, "orders", drifted_batch)
+    assert state["status"] == "escalated"
+    assert len(diagnoser.requests) == 1  # no retries wasted
+    assert store.versions("orders") == [1]

@@ -5,6 +5,8 @@ Wire, compile and drive the audit graph.
                                   -(issues)-> analyze_drift -> diagnose_and_propose
     diagnose_and_propose -(proposal)-> verify_proposal
                          -(noisy, no proposal)-> quarantine_report -> END
+                         -(benign, no proposal, batch valid)-> acknowledge -> END
+                         -(breaking, no proposal)-> escalate -> END
                          -(unusable, attempts left)-> diagnose_and_propose
                          -(attempts exhausted)-> escalate -> END
     verify_proposal -(passed)-> human_review [interrupt]
@@ -52,6 +54,7 @@ def build_graph(deps: AuditDeps, checkpointer: Any | None = None):
     g.add_conditional_edges("diagnose_and_propose", routing.after_diagnosis, {
         "verify": "verify_proposal",
         "quarantine": "quarantine_report",
+        "acknowledge": "acknowledge",
         "retry": "diagnose_and_propose",
         "escalate": "escalate",
     })
@@ -64,6 +67,7 @@ def build_graph(deps: AuditDeps, checkpointer: Any | None = None):
                             {"apply": "apply_contract", "end": END})
     g.add_edge("apply_contract", END)
     g.add_edge("quarantine_report", END)
+    g.add_edge("acknowledge", END)
     g.add_edge("escalate", END)
 
     return g.compile(checkpointer=checkpointer or InMemorySaver())

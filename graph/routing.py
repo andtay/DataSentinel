@@ -19,16 +19,32 @@ def after_profile(state: SentinelAuditState) -> Literal["clean", "issues"]:
     return "clean" if report.is_clean() else "issues"
 
 
-def after_diagnosis(state: SentinelAuditState) -> Literal["quarantine", "verify", "retry", "escalate"]:
+def _batch_satisfies_contract(state: SentinelAuditState) -> bool:
+    """No validation errors and no error-severity rule violations."""
+    report = DriftReport.model_validate(state["drift_report"])
+    return report.validation.is_valid and not any(
+        v.severity == "error" for v in report.rule_violations
+    )
+
+
+def after_diagnosis(
+    state: SentinelAuditState,
+) -> Literal["quarantine", "verify", "acknowledge", "retry", "escalate"]:
     """Route on the diagnosis; unusable diagnoses consume an attempt."""
     diagnosis = state.get("diagnosis")
     if diagnosis is None:  # LLM error / refusal / parse failure (see state["errors"])
         return "retry" if _can_retry(state) else "escalate"
     if state.get("proposal"):
         return "verify"
-    if diagnosis["classification"] == "noisy_data":
+    classification = diagnosis["classification"]
+    if classification == "noisy_data":
         return "quarantine"  # report the bad data; no contract change
-    # benign/breaking without a patch is incomplete
+    if classification == "breaking_change":
+        return "escalate"  # upstream broke and the contract should not follow: alert a human
+    # benign_drift without operations: fine only if nothing actually fails
+    # (e.g. volume or distribution changes); otherwise the answer is incomplete
+    if _batch_satisfies_contract(state):
+        return "acknowledge"
     return "retry" if _can_retry(state) else "escalate"
 
 
