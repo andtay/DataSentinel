@@ -615,7 +615,10 @@ Cada paso es un PR pequeño, que se puede probar por separado y que no rompe `au
    - **`nullable` en `FieldSchema`** (sección 4).
    - **A3 (GraphQL):** las listas de objetos se generan como `List[str]`.
    - **M8:** los 8 tests desfasados.
-1. `auditor/models.py`, `contracts.py`, `runtime_models.py` y `validation.py`: validar un lote contra un contrato versionado.
+1. ✅ **Hecho:** `auditor/models.py`, `contracts.py`, `runtime_models.py`, `loaders.py` y `validation.py`: validar un lote contra un contrato versionado.
+   - `auditor/models.py` contiene por ahora solo `ValidationSummary` y `ErrorGroup`. Los modelos de drift, parches y verificación de la sección 4 llegarán con los pasos 2 y 4.
+   - `loaders.py` usa solo la biblioteca estándar (JSON, JSONL y CSV). pandas y DuckDB se incorporan en el paso 2, para el perfilado.
+   - Los nuevos campos (claves que no están en el contrato) no son errores de validación: los detectará el drift del paso 2.
 2. `profiling.py` (DuckDB), `drift.py` (reutilizando `_infer_model_from_samples`) y `redaction.py`.
 3. `rules.py`, con reglas declarativas en YAML y SQL en DuckDB.
 4. `patching.py` y `sandbox.py`: verificación determinista completa.

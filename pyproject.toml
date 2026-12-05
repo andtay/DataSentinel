@@ -67,7 +67,7 @@ Repository = "https://github.com/yourusername/DataSentinel"
 Issues = "https://github.com/yourusername/DataSentinel/issues"
 
 [tool.setuptools]
-packages = ["config", "core", "parsers", "generators", "schemas"]
+packages = ["config", "core", "parsers", "generators", "schemas", "auditor"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -112,7 +112,7 @@ extend-exclude = '''
 profile = "black"
 line_length = 88
 skip_gitignore = true
-known_first_party = ["config", "core", "parsers", "generators", "schemas"]
+known_first_party = ["config", "core", "parsers", "generators", "schemas", "auditor"]
 
 [tool.mypy]
 python_version = "3.10"
