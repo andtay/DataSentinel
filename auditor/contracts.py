@@ -13,11 +13,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from auditor.rules import dump_rules, parse_rules
 from core.exceptions import AuditError
 from schemas import APISchema
 
 if TYPE_CHECKING:
     from auditor.profiling import BatchProfile
+    from auditor.rules import Rule
 
 # Envelope format version, bumped if the on-disk layout ever changes
 CONTRACT_FORMAT_VERSION = 1
@@ -99,14 +101,24 @@ class ContractStore:
         except (ValueError, KeyError) as e:
             raise AuditError(f"Corrupt contract file {path}: {e}")
 
-    def save(self, name: str, api_schema: APISchema, note: str | None = None) -> int:
+    def save(
+        self,
+        name: str,
+        api_schema: APISchema,
+        note: str | None = None,
+        rules: "list[Rule] | None" = None,
+    ) -> int:
         """
         Save a new version of a contract (never overwrites).
+
+        Business rules are stored in the same envelope, so a rule change is a
+        new contract version with the same traceability as a schema change.
 
         Args:
             name: Contract name (letters, digits, '_', '-', '.')
             api_schema: Contract content
             note: Optional free-text reason stored in the envelope
+            rules: Business rules for this version (see auditor/rules.py)
 
         Returns:
             The new version number (1 for a new contract)
@@ -123,6 +135,7 @@ class ContractStore:
             "created_at": datetime.now(timezone.utc).isoformat(),
             "note": note,
             "schema": api_schema.model_dump(mode="json"),
+            "rules": dump_rules(rules or []),
         }
         # "x" mode: fail instead of overwriting if a concurrent writer won
         try:
@@ -131,6 +144,23 @@ class ContractStore:
         except FileExistsError:
             raise AuditError(f"Contract '{name}' v{version} already exists")
         return version
+
+    def load_rules(self, name: str, version: int | None = None) -> "list[Rule]":
+        """
+        Load the business rules stored with a contract version.
+
+        Returns:
+            Validated rules (empty list when the version has none)
+        """
+        resolved = self.latest_version(name) if version is None else version
+        path = self._version_path(name, resolved)
+        if not path.is_file():
+            raise AuditError(f"Contract '{name}' has no version {resolved}")
+        try:
+            envelope = json.loads(path.read_text(encoding="utf-8"))
+        except ValueError as e:
+            raise AuditError(f"Corrupt contract file {path}: {e}")
+        return parse_rules(envelope.get("rules") or [])
 
     # -------------------------------------------------------------- baseline
 

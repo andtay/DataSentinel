@@ -102,6 +102,23 @@ class DriftThresholds(BaseModel):
     volume_high: float = Field(2.0, gt=0, description="rows / baseline_rows upper bound")
 
 
+class RuleViolation(BaseModel):
+    """A business rule that failed on the batch (see auditor/rules.py)."""
+
+    rule_id: str
+    rule_type: str
+    fields: list[str] = Field(default_factory=list, description="Payload paths the rule reads")
+    severity: str = Field(..., description="'error' or 'warning'")
+    description: str | None = None
+    checked: int = Field(..., ge=0, description="Values (or rows) the rule evaluated")
+    failing: int = Field(..., ge=0)
+    failing_ratio: float = Field(..., ge=0, le=1)
+    message: str
+    sample_values: list[str] = Field(
+        default_factory=list, max_length=5, description="Redacted failing values"
+    )
+
+
 class DriftReport(BaseModel):
     """Everything later layers (graph, LLM context) need to know about a batch."""
 
@@ -110,12 +127,13 @@ class DriftReport(BaseModel):
     record_model: str
     validation: ValidationSummary
     field_drifts: list[FieldDrift] = Field(default_factory=list)
+    rule_violations: list[RuleViolation] = Field(default_factory=list)
     rows: int = Field(..., ge=0)
     baseline_rows: int | None = Field(None, description="None when no baseline exists")
 
     def is_clean(self) -> bool:
         """True when nothing needs diagnosis (fast path: no LLM call)."""
-        return self.validation.is_valid and not self.field_drifts
+        return self.validation.is_valid and not self.field_drifts and not self.rule_violations
 
     def drifts_of(self, kind: DriftKind) -> list[FieldDrift]:
         """Drifts of one kind, in report order."""

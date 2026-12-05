@@ -15,10 +15,12 @@ from auditor.models import (
     DriftThresholds,
     ErrorGroup,
     FieldDrift,
+    RuleViolation,
     ValidationSummary,
 )
 from auditor.profiling import BatchProfile, FieldProfile, profile_records
 from auditor.redaction import redact
+from auditor.rules import Rule, evaluate_rules, load_rules_file, parse_rules
 from auditor.runtime_models import ContractModels, load_contract_models
 from auditor.validation import (
     error_path,
@@ -40,6 +42,11 @@ __all__ = [
     "detect_drift",
     "profile_records",
     "redact",
+    "Rule",
+    "RuleViolation",
+    "evaluate_rules",
+    "load_rules_file",
+    "parse_rules",
     "ContractStore",
     "ErrorGroup",
     "ValidationSummary",

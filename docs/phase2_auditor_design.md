@@ -625,7 +625,12 @@ Cada paso es un PR pequeño, que se puede probar por separado y que no rompe `au
    - **No hay `RANGE_VIOLATION` en el drift:** la validación ya da el recuento exacto (`greater_than_equal`, etc.).
    - **Dos medidas para reducir ruido:** los IDs secuenciales no generan "desplazamiento de mediana", y los strings coercibles (típicos de CSV) no cuentan como cambio de tipo.
    - **Los perfiles solo guardan valores redactados**, así que `baseline.json` se puede versionar sin datos personales.
-3. `rules.py`, con reglas declarativas en YAML y SQL en DuckDB.
+3. ✅ **Hecho:** `rules.py`, con un vocabulario cerrado de reglas validadas con Pydantic: `not_null`, `range`, `allowed_values`, `regex`, `length`, `unique` (también compuesta), `compare` (entre campos hermanos), `freshness` y `row_count`. Diferencias con el diseño original:
+   - **Sin SQL ni `eval`**, para que el LLM pueda proponer reglas (`add_rule`) que se validan antes de usarse.
+   - **Las reglas se versionan con el contrato:** van en el mismo `vN.json` (`ContractStore.save(..., rules=...)` y `load_rules`), en vez de en un `rules.yaml` aparte que se pudiera cambiar sin dejar rastro. Ese YAML sigue siendo el formato para escribirlas (`load_rules_file`, leído con `safe_load`).
+   - **Los valores nulos o ausentes no se evalúan** (la presencia es asunto del contrato), y `max_failing_ratio` permite tolerar un porcentaje de fallos.
+   - **Una regla que apunta a un campo que no existe en el contrato hace fallar la auditoría de inmediato.** Así no hay reglas que no comprueban nada en silencio.
+   - **`DriftReport.rule_violations`** cuenta para `is_clean()`, con los errores ordenados antes que los avisos.
 4. `patching.py` y `sandbox.py`: verificación determinista completa.
 5. `graph/` con un `FakeDiagnoser`: todos los caminos, `interrupt` y reanudación.
 6. `agent/`: `AnthropicDiagnoser` con `with_structured_output(method="json_schema")` y el conjunto de evaluación.

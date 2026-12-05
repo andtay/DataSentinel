@@ -1,19 +1,22 @@
 """
-One-call deterministic audit of a batch: validate + profile + drift.
+One-call deterministic audit of a batch: validate + profile + drift + rules.
 
 This is what the LangGraph `profile_and_validate` node calls. It loads the
 batch once and returns both the DriftReport (input for diagnosis) and the
 BatchProfile (to be saved as the new baseline if the batch is accepted).
 """
 
+from datetime import datetime
 from typing import Any
 
 from auditor.contracts import ContractStore, resolve_record_model
-from auditor.drift import detect_drift
+from auditor.drift import contract_index, detect_drift
 from auditor.loaders import load_records
 from auditor.models import DriftReport, DriftThresholds
 from auditor.profiling import BatchProfile, profile_records
+from auditor.rules import Rule, evaluate_rules, rule_paths
 from auditor.validation import validate_against_contract
+from core.exceptions import AuditError
 from schemas import APISchema
 
 
@@ -25,6 +28,8 @@ def audit_records(
     baseline: BatchProfile | None = None,
     thresholds: DriftThresholds | None = None,
     strict: bool = False,
+    rules: list[Rule] | None = None,
+    now: datetime | None = None,
 ) -> tuple[DriftReport, BatchProfile]:
     """
     Audit in-memory records against a contract.
@@ -36,11 +41,18 @@ def audit_records(
         baseline: Profile of the last accepted batch, if any
         thresholds: Drift thresholds
         strict: Pydantic strict mode for validation
+        rules: Business rules to evaluate
+        now: Reference time for freshness rules
 
     Returns:
         Tuple of (DriftReport, BatchProfile of this batch)
+
+    Raises:
+        AuditError: If a rule references a path the contract does not define
     """
     target = resolve_record_model(api_schema, model_name)
+    rules = rules or []
+    check_rule_paths(rules, api_schema, target)
     validation = validate_against_contract(api_schema, records, target, strict=strict)
     profile = profile_records(records)
     drifts = detect_drift(api_schema, target, profile, baseline, thresholds)
@@ -48,10 +60,26 @@ def audit_records(
         record_model=target,
         validation=validation,
         field_drifts=drifts,
+        rule_violations=evaluate_rules(rules, records, now),
         rows=len(records),
         baseline_rows=baseline.record_count if baseline else None,
     )
     return report, profile
+
+
+def check_rule_paths(rules: list[Rule], api_schema: APISchema, model_name: str) -> None:
+    """
+    Fail fast on rules that read paths the contract does not define.
+
+    A typo in a rule path would otherwise make the rule silently check nothing.
+    """
+    fields, _ = contract_index(api_schema, model_name)
+    unknown = sorted({p for r in rules for p in rule_paths(r) if p not in fields})
+    if unknown:
+        raise AuditError(
+            "Rules reference fields that are not in the contract",
+            details={"unknown_paths": unknown, "model": model_name},
+        )
 
 
 def audit_batch(
@@ -92,6 +120,7 @@ def audit_batch(
         baseline=store.load_baseline(contract_name),
         thresholds=thresholds,
         strict=strict,
+        rules=store.load_rules(contract_name, used_version),
     )
     tagged_validation = report.validation.model_copy(
         update={"contract_name": contract_name, "contract_version": used_version}
